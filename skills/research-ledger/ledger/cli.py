@@ -1,0 +1,314 @@
+"""The command line an Agent uses.
+
+Every command prints JSON and nothing else, so the caller parses rather than
+reads. A refusal prints its reason and exits non-zero: silence would let a
+session carry on believing it wrote something.
+
+One key holds one kind of thing, across every command. A key naming a thing
+holds that thing's id, always a string: `hypothesis`, `claim`, `proof`,
+`artifact`. A row sits under a key naming the row: `status`, `run`. A bare
+lifecycle word is a `state`. Nothing is returned bare, because a caller that
+has to know which command it ran in order to read the answer is a caller that
+will read it wrong. The table in SKILL.md lists every shape.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ledger.store import Ledger, LedgerError  # noqa: E402
+from ledger.validate import Invalid  # noqa: E402
+
+
+def plain(value):
+    if isinstance(value, sqlite3.Row):
+        return {key: value[key] for key in value.keys()}
+    if isinstance(value, (list, tuple)):
+        return [plain(item) for item in value]
+    if isinstance(value, dict):
+        return {key: plain(item) for key, item in value.items()}
+    return value
+
+
+def emit(value) -> int:
+    print(json.dumps(plain(value), indent=2, sort_keys=True, default=str))
+    return 0
+
+
+def who(args):
+    return {"agent": args.agent, "session": args.session}
+
+
+def command_init(led, args):
+    return {"ledger": str(args.db), "schema": "created"}
+
+
+def command_hypothesis(led, args):
+    identifier = led.add_hypothesis(
+        statement=args.statement, falsifier=args.falsifier, **who(args)
+    )
+    return {"hypothesis": identifier, "status": plain(led.status(identifier))}
+
+
+def command_status(led, args):
+    if args.set is None:
+        return {"status": plain(led.status(args.hypothesis))}
+    parent = args.parent
+    if parent is None:
+        parent = led.status(args.hypothesis)["seq"]
+    led.declare_status(
+        args.hypothesis, args.set, parent, args.agent, args.session,
+        reason=args.reason, wake_when=args.wake_when, wake_check=args.wake_check,
+    )
+    # The new row, not the word that was asked for. It carries the seq a later
+    # declaration needs as its parent, so the caller never has to read back.
+    return {"status": plain(led.status(args.hypothesis))}
+
+
+def command_search(led, args):
+    return led.search(args.query, names=args.name or (), **who(args))
+
+
+def command_record(led, args):
+    body = args.body if args.form == "prose" else json.loads(args.body)
+    proof = {"kind": args.proof_kind, "body": json.loads(args.proof_body)}
+    if args.horizon_days is not None:
+        proof["horizon_days"] = args.horizon_days
+    claim = led.record(
+        form=args.form,
+        body=body,
+        falsifier=args.falsifier,
+        names=args.name,
+        proof=proof,
+        relevance={"hypothesis": args.hypothesis, "direction": args.direction},
+        token=args.token,
+        restatement=args.restatement,
+        **who(args)
+    )
+    return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
+
+
+def command_proof(led, args):
+    proof = {"kind": args.kind, "body": json.loads(args.body)}
+    if args.horizon_days is not None:
+        proof["horizon_days"] = args.horizon_days
+    return {"proof": led.add_proof(args.claim, proof, args.agent, args.session)}
+
+
+def command_run(led, args):
+    row = led.run(args.proof, cwd=args.cwd, timeout=args.timeout, **who(args))
+    return {"run": plain(row)}
+
+
+def command_attest(led, args):
+    seq = led.attest(args.proof, args.verdict, note=args.note, **who(args))
+    return {"run": plain(led.run_row(seq))}
+
+
+def command_dossier(led, args):
+    return led.dossier(args.hypothesis, cap=args.cap, agent=args.agent)
+
+
+def command_wake(led, args):
+    return {"wake": led.wake_list(cap=args.cap)}
+
+
+def command_readback(led, args):
+    seq = led.readback(args.claim, not args.unusable, note=args.note, **who(args))
+    return {"readback": seq}
+
+
+def command_retract(led, args):
+    seq = led.retract(
+        args.claim, args.because, args.reason, args.agent, args.session,
+        run_seq=args.run, other_claim_id=args.other,
+    )
+    return {"retraction": seq}
+
+
+def command_artifact(led, args):
+    digest = led.add_file(args.path, **who(args))
+    return {"artifact": digest, "state": led.artifact_state(digest)}
+
+
+def command_purge(led, args):
+    led.purge(args.digest, reason=args.reason, agent=args.agent)
+    return {"artifact": args.digest, "state": led.artifact_state(args.digest)}
+
+
+def command_merge(led, args):
+    return {"merge": led.merge(args.alias, args.survivor, args.reason, args.agent, args.session)}
+
+
+def command_grade(led, args):
+    return led.summary_of(args.claim)
+
+
+def command_triage(led, args):
+    seq = led.triage(
+        args.hypothesis, args.cost, args.consequence, args.reason,
+        args.agent, args.session,
+    )
+    return {"triage": seq, "hypothesis": args.hypothesis,
+            "cost": args.cost, "consequence": args.consequence}
+
+
+def command_queue(led, args):
+    return led.queue(limit=args.limit)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ledger", description=__doc__)
+    parser.add_argument("--db", required=True, type=Path)
+    parser.add_argument("--agent", default=os.environ.get("LEDGER_AGENT"))
+    parser.add_argument("--session", default=os.environ.get("LEDGER_SESSION"))
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init").set_defaults(run=command_init)
+
+    hypothesis = sub.add_parser("hypothesis")
+    hypothesis.add_argument("--statement", required=True)
+    hypothesis.add_argument("--falsifier", required=True)
+    hypothesis.set_defaults(run=command_hypothesis)
+
+    status = sub.add_parser("status")
+    status.add_argument("hypothesis")
+    status.add_argument("--set", choices=("open", "deferred", "supported", "refuted", "withdrawn"))
+    status.add_argument("--parent", type=int)
+    status.add_argument("--reason")
+    status.add_argument("--wake-when", dest="wake_when")
+    status.add_argument("--wake-check", dest="wake_check")
+    status.set_defaults(run=command_status)
+
+    search = sub.add_parser("search")
+    search.add_argument("query")
+    search.add_argument("--name", action="append")
+    search.set_defaults(run=command_search)
+
+    record = sub.add_parser("record")
+    record.add_argument("--form", required=True, choices=("prose", "quantity", "relation"))
+    record.add_argument("--body", required=True)
+    record.add_argument("--falsifier", required=True)
+    record.add_argument("--name", action="append", required=True)
+    record.add_argument("--restatement")
+    record.add_argument("--hypothesis", required=True)
+    record.add_argument("--direction", required=True,
+                        choices=("supports", "refutes", "neutral"))
+    record.add_argument("--proof-kind", dest="proof_kind", required=True,
+                        choices=("execution", "derivation", "citation", "measurement"))
+    record.add_argument("--proof-body", dest="proof_body", required=True)
+    record.add_argument("--horizon-days", dest="horizon_days", type=int)
+    record.add_argument("--token", required=True)
+    record.set_defaults(run=command_record)
+
+    proof = sub.add_parser("proof")
+    proof.add_argument("--claim", required=True)
+    proof.add_argument("--kind", required=True,
+                       choices=("execution", "derivation", "citation", "measurement"))
+    proof.add_argument("--body", required=True)
+    proof.add_argument("--horizon-days", dest="horizon_days", type=int)
+    proof.set_defaults(run=command_proof)
+
+    run_parser = sub.add_parser("run")
+    run_parser.add_argument("proof")
+    run_parser.add_argument("--timeout", type=int)
+    run_parser.add_argument("--cwd", type=Path)
+    run_parser.set_defaults(run=command_run)
+
+    attest = sub.add_parser("attest")
+    attest.add_argument("proof")
+    attest.add_argument("--verdict", required=True,
+                        choices=("pass", "fail", "error", "inconclusive"))
+    attest.add_argument("--note", required=True)
+    attest.set_defaults(run=command_attest)
+
+    dossier = sub.add_parser("dossier")
+    dossier.add_argument("hypothesis")
+    dossier.add_argument("--cap", type=int, default=5)
+    dossier.set_defaults(run=command_dossier)
+
+    wake = sub.add_parser("wake")
+    wake.add_argument("--cap", type=int, default=5)
+    wake.set_defaults(run=command_wake)
+
+    readback = sub.add_parser("readback")
+    readback.add_argument("claim")
+    readback.add_argument("--unusable", action="store_true")
+    readback.add_argument("--note")
+    readback.set_defaults(run=command_readback)
+
+    retract = sub.add_parser("retract")
+    retract.add_argument("claim")
+    retract.add_argument("--because", required=True,
+                         choices=("failing_run", "contradicting_claim", "withdrawn"))
+    retract.add_argument("--reason", required=True)
+    retract.add_argument("--run", type=int)
+    retract.add_argument("--other")
+    retract.set_defaults(run=command_retract)
+
+    artifact = sub.add_parser("artifact")
+    artifact.add_argument("path", type=Path)
+    artifact.set_defaults(run=command_artifact)
+
+    purge = sub.add_parser("purge")
+    purge.add_argument("digest")
+    purge.add_argument("--reason", required=True)
+    purge.set_defaults(run=command_purge)
+
+    merge = sub.add_parser("merge")
+    merge.add_argument("alias")
+    merge.add_argument("survivor")
+    merge.add_argument("--reason", required=True)
+    merge.set_defaults(run=command_merge)
+
+    grade = sub.add_parser("grade")
+    grade.add_argument("claim")
+    grade.set_defaults(run=command_grade)
+
+    triage = sub.add_parser("triage")
+    triage.add_argument("hypothesis")
+    triage.add_argument("--cost", required=True,
+                        choices=("cheap", "moderate", "expensive"))
+    triage.add_argument("--consequence", required=True,
+                        choices=("decisive", "narrowing", "minor"))
+    triage.add_argument("--reason", required=True)
+    triage.set_defaults(run=command_triage)
+
+    queue = sub.add_parser("queue")
+    queue.add_argument("--limit", type=int, default=20)
+    queue.set_defaults(run=command_queue)
+
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        led = Ledger.create(args.db) if args.command == "init" else Ledger.open(args.db)
+    except LedgerError as error:
+        print(json.dumps({"error": str(error), "refused": "ledger"}))
+        return 1
+    try:
+        return emit(args.run(led, args))
+    except Invalid as error:
+        print(json.dumps({"error": str(error), "refused": "structure"}))
+        return 2
+    except LedgerError as error:
+        print(json.dumps({"error": str(error), "refused": "state"}))
+        return 3
+    except sqlite3.DatabaseError as error:
+        print(json.dumps({"error": str(error), "refused": "schema"}))
+        return 4
+    finally:
+        led.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

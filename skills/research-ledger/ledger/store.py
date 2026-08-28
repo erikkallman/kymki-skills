@@ -1,0 +1,1469 @@
+"""The append-only core.
+
+Every write in this module is an INSERT. There is no UPDATE statement anywhere,
+and the only DELETE removes Artifact bytes when someone purges a secret. See
+docs/adr/0001 and docs/adr/0013.
+
+Races are settled two ways. A write transaction opens with BEGIN IMMEDIATE, so
+two processes never write at once. A caller that read state before its
+transaction can still hold a stale view, so every chain carries a unique index
+on (subject, the row it replaces): the loser of that race gets a Conflict and
+re-reads instead of quietly overwriting the winner.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import shutil
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+from ledger.environment import fingerprint as environment_fingerprint
+from ledger.project import Projections
+from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
+from ledger.validate import Invalid, check_claim, check_proof, check_relevance, fold
+
+VERDICTS = ("pass", "fail", "error", "inconclusive")
+
+SCHEMA_VERSION = 2
+
+#: Written by the database, never by a caller. See docs/adr/0012.
+STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+
+#: The same clock, shifted by a bound modifier. Both constants exist so no
+#: query has to spell a strftime format inline, where a doubled percent sign is
+#: right in a formatted string and silently wrong in a plain one.
+SHIFTED = "strftime('%Y-%m-%dT%H:%M:%fZ','now',?)"
+
+ID_LENGTH = 16
+
+FORMS = ("prose", "quantity", "relation")
+
+APPEND_ONLY = (
+    "hypotheses",
+    "hypothesis_status",
+    "claims",
+    "phrasings",
+    "claim_names",
+    "relevances",
+    "contradictions",
+    "retractions",
+    "readbacks",
+    "merges",
+    "merge_retractions",
+    "supersessions",
+    "purges",
+    "searches",
+    "proofs",
+    "runs",
+    "artifacts",
+    "leases",
+    "lease_releases",
+    "triage",
+)
+
+
+class LedgerError(Exception):
+    """Base for every error this module raises."""
+
+
+class Conflict(LedgerError):
+    """Another Agent already wrote the row you tried to follow."""
+
+
+class LeaseHeld(LedgerError):
+    """The resource is leased by someone else and the lease is still live."""
+
+
+class StaleToken(LedgerError):
+    """No fresh search of this Agent's stands behind the write."""
+
+
+class UnknownForm(LedgerError):
+    """The Form is not one of the three this store knows."""
+
+
+SCHEMA = """
+CREATE TABLE schema_migrations (
+    version    INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE hypotheses (
+    id         TEXT PRIMARY KEY,
+    statement  TEXT NOT NULL,
+    falsifier  TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    session_id TEXT NOT NULL
+);
+
+CREATE TABLE hypothesis_status (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    hypothesis_id TEXT NOT NULL REFERENCES hypotheses(id),
+    parent_seq    INTEGER NOT NULL,
+    status        TEXT NOT NULL
+                  CHECK (status IN ('open','deferred','supported','refuted','withdrawn')),
+    reason        TEXT,
+    wake_when     TEXT,
+    wake_check    TEXT,
+    declared_at   TEXT NOT NULL,
+    declared_by   TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    CHECK (status <> 'deferred' OR (wake_when IS NOT NULL AND wake_check IS NOT NULL))
+);
+CREATE UNIQUE INDEX ux_status_chain ON hypothesis_status(hypothesis_id, parent_seq);
+
+CREATE TABLE searches (
+    token      TEXT PRIMARY KEY,
+    query      TEXT NOT NULL,
+    candidates TEXT NOT NULL,
+    made_at    TEXT NOT NULL,
+    made_by    TEXT NOT NULL,
+    session_id TEXT NOT NULL
+);
+CREATE TABLE claims (
+    id           TEXT PRIMARY KEY,
+    form         TEXT NOT NULL CHECK (form IN ('prose','quantity','relation')),
+    falsifier    TEXT NOT NULL,
+    restatement  TEXT,
+    search_token TEXT NOT NULL REFERENCES searches(token),
+    created_at   TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    session_id   TEXT NOT NULL
+);
+
+CREATE TABLE phrasings (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id   TEXT NOT NULL REFERENCES claims(id),
+    parent_seq INTEGER NOT NULL,
+    body       TEXT NOT NULL,
+    reason     TEXT,
+    written_at TEXT NOT NULL,
+    written_by TEXT NOT NULL,
+    session_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ux_phrasing_chain ON phrasings(claim_id, parent_seq);
+
+CREATE TABLE claim_names (
+    claim_id TEXT NOT NULL REFERENCES claims(id),
+    name     TEXT NOT NULL,
+    PRIMARY KEY (claim_id, name)
+);
+
+CREATE TABLE relevances (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id      TEXT NOT NULL REFERENCES claims(id),
+    hypothesis_id TEXT NOT NULL REFERENCES hypotheses(id),
+    direction     TEXT NOT NULL CHECK (direction IN ('supports','refutes','neutral')),
+    asserted_at   TEXT NOT NULL,
+    asserted_by   TEXT NOT NULL,
+    session_id    TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ux_relevance_once
+    ON relevances(claim_id, hypothesis_id, asserted_by, direction);
+
+CREATE TABLE proofs (
+    id           TEXT PRIMARY KEY,
+    claim_id     TEXT NOT NULL REFERENCES claims(id),
+    kind         TEXT NOT NULL
+                 CHECK (kind IN ('execution','derivation','citation','measurement')),
+    body         TEXT NOT NULL,
+    horizon_days INTEGER,
+    added_at     TEXT NOT NULL,
+    added_by     TEXT NOT NULL,
+    session_id   TEXT NOT NULL
+);
+
+CREATE TABLE runs (
+    seq                INTEGER PRIMARY KEY AUTOINCREMENT,
+    proof_id           TEXT NOT NULL REFERENCES proofs(id),
+    how                TEXT NOT NULL CHECK (how IN ('executed','attested')),
+    verdict            TEXT NOT NULL
+                       CHECK (verdict IN ('pass','fail','error','inconclusive')),
+    exit_code          INTEGER,
+    output_digest      TEXT,
+    inputs             TEXT,
+    environment        TEXT,
+    environment_digest TEXT,
+    note               TEXT,
+    observed_at        TEXT,
+    ran_at             TEXT NOT NULL,
+    ran_by             TEXT NOT NULL,
+    session_id         TEXT NOT NULL,
+    CHECK (how <> 'executed' OR environment_digest IS NOT NULL)
+);
+
+CREATE TABLE artifacts (
+    digest             TEXT PRIMARY KEY,
+    size_bytes         INTEGER NOT NULL,
+    media_type         TEXT,
+    storage            TEXT NOT NULL CHECK (storage IN ('inline','file','locator')),
+    locator            TEXT,
+    made_by_command    TEXT,
+    made_from          TEXT,
+    environment        TEXT,
+    environment_digest TEXT,
+    recorded_at        TEXT NOT NULL,
+    recorded_by        TEXT NOT NULL,
+    session_id         TEXT NOT NULL
+);
+
+CREATE TABLE triage (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    hypothesis_id TEXT NOT NULL REFERENCES hypotheses(id),
+    cost          TEXT NOT NULL
+                  CHECK (cost IN ('cheap','moderate','expensive')),
+    consequence   TEXT NOT NULL
+                  CHECK (consequence IN ('decisive','narrowing','minor')),
+    reason        TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    recorded_at   TEXT NOT NULL,
+    recorded_by   TEXT NOT NULL,
+    session_id    TEXT NOT NULL
+);
+
+CREATE INDEX triage_by_hypothesis ON triage(hypothesis_id, seq DESC);
+
+CREATE TABLE artifact_bytes (
+    digest TEXT PRIMARY KEY REFERENCES artifacts(digest),
+    bytes  BLOB NOT NULL
+);
+
+CREATE TABLE purges (
+    seq       INTEGER PRIMARY KEY AUTOINCREMENT,
+    digest    TEXT NOT NULL REFERENCES artifacts(digest),
+    reason    TEXT NOT NULL,
+    purged_at TEXT NOT NULL,
+    purged_by TEXT NOT NULL
+);
+
+CREATE TABLE leases (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource   TEXT NOT NULL,
+    parent_seq INTEGER NOT NULL,
+    holder     TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    taken_at   TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ux_lease_chain ON leases(resource, parent_seq);
+
+CREATE TABLE lease_releases (
+    lease_seq   INTEGER PRIMARY KEY REFERENCES leases(seq),
+    released_at TEXT NOT NULL,
+    released_by TEXT NOT NULL
+);
+
+CREATE TABLE contradictions (
+    seq         INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_a     TEXT NOT NULL REFERENCES claims(id),
+    claim_b     TEXT NOT NULL REFERENCES claims(id),
+    reason      TEXT NOT NULL,
+    declared_at TEXT NOT NULL,
+    declared_by TEXT NOT NULL,
+    session_id  TEXT NOT NULL
+);
+
+CREATE TABLE retractions (
+    seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id       TEXT NOT NULL REFERENCES claims(id),
+    because        TEXT NOT NULL
+                   CHECK (because IN ('failing_run','contradicting_claim','withdrawn')),
+    run_seq        INTEGER REFERENCES runs(seq),
+    other_claim_id TEXT REFERENCES claims(id),
+    reason         TEXT NOT NULL,
+    retracted_at   TEXT NOT NULL,
+    retracted_by   TEXT NOT NULL,
+    session_id     TEXT NOT NULL
+);
+
+CREATE TABLE readbacks (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id   TEXT NOT NULL REFERENCES claims(id),
+    usable     INTEGER NOT NULL CHECK (usable IN (0, 1)),
+    note       TEXT,
+    read_at    TEXT NOT NULL,
+    read_by    TEXT NOT NULL,
+    session_id TEXT NOT NULL
+);
+
+CREATE TABLE supersessions (
+    seq          INTEGER PRIMARY KEY AUTOINCREMENT,
+    old_claim_id TEXT NOT NULL REFERENCES claims(id),
+    new_claim_id TEXT NOT NULL REFERENCES claims(id),
+    reason       TEXT NOT NULL,
+    declared_at  TEXT NOT NULL,
+    declared_by  TEXT NOT NULL,
+    session_id   TEXT NOT NULL,
+    CHECK (old_claim_id <> new_claim_id)
+);
+CREATE UNIQUE INDEX ux_supersession_once
+    ON supersessions(old_claim_id, new_claim_id, declared_by);
+
+CREATE TABLE merges (
+    seq        INTEGER PRIMARY KEY AUTOINCREMENT,
+    alias      TEXT NOT NULL,
+    survivor   TEXT NOT NULL,
+    reason     TEXT NOT NULL,
+    merged_at  TEXT NOT NULL,
+    merged_by  TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    CHECK (alias <> survivor)
+);
+
+CREATE TABLE merge_retractions (
+    merge_seq    INTEGER PRIMARY KEY REFERENCES merges(seq),
+    reason       TEXT NOT NULL,
+    retracted_at TEXT NOT NULL,
+    retracted_by TEXT NOT NULL
+);
+
+"""
+
+
+#: Scripts that carry an older store forward, keyed by the version they produce.
+#: A store opened at a lower version runs every pending script in order, inside
+#: one transaction, so a half-applied schema cannot survive a crash.
+MIGRATIONS = {
+    2: (
+        """CREATE TABLE triage (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    hypothesis_id TEXT NOT NULL REFERENCES hypotheses(id),
+    cost          TEXT NOT NULL
+                  CHECK (cost IN ('cheap','moderate','expensive')),
+    consequence   TEXT NOT NULL
+                  CHECK (consequence IN ('decisive','narrowing','minor')),
+    reason        TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    recorded_at   TEXT NOT NULL,
+    recorded_by   TEXT NOT NULL,
+    session_id    TEXT NOT NULL
+)""",
+        "CREATE INDEX triage_by_hypothesis ON triage(hypothesis_id, seq DESC)",
+        "CREATE TRIGGER no_update_triage BEFORE UPDATE ON triage "
+        "BEGIN SELECT RAISE(ABORT, 'triage is append-only'); END",
+        "CREATE TRIGGER no_delete_triage BEFORE DELETE ON triage "
+        "BEGIN SELECT RAISE(ABORT, 'triage is append-only'); END",
+    ),
+}
+
+#: How a triaged Hypothesis is ordered. Decisive first, because a question that
+#: can kill a line should be answered before the line is built on. Cheapest
+#: first within that, because the cheap decisive check is the one that pays.
+CONSEQUENCE_ORDER = ("decisive", "narrowing", "minor")
+COST_ORDER = ("cheap", "moderate", "expensive")
+
+
+def _guards() -> str:
+    lines = []
+    for table in APPEND_ONLY:
+        lines.append(
+            "CREATE TRIGGER no_update_%s BEFORE UPDATE ON %s "
+            "BEGIN SELECT RAISE(ABORT, '%s is append-only'); END;" % (table, table, table)
+        )
+        lines.append(
+            "CREATE TRIGGER no_delete_%s BEFORE DELETE ON %s "
+            "BEGIN SELECT RAISE(ABORT, '%s is append-only'); END;" % (table, table, table)
+        )
+    lines.append(
+        "CREATE TRIGGER no_update_artifact_bytes BEFORE UPDATE ON artifact_bytes "
+        "BEGIN SELECT RAISE(ABORT, 'artifact_bytes is write-once'); END;"
+    )
+    return "\n".join(lines)
+
+
+def canonical(form: str, body) -> str:
+    """The text an id is taken from.
+
+    Prose folds case and whitespace, so two Agents typing the same sentence land
+    on one Claim. Structured Forms are re-serialised with sorted keys for the
+    same reason.
+    """
+    if form not in FORMS:
+        raise UnknownForm(form)
+    if form == "prose":
+        return " ".join(str(body).lower().split()).rstrip(".")
+    if isinstance(body, str):
+        body = json.loads(body)
+    return json.dumps(body, sort_keys=True, separators=(",", ":"))
+
+
+def _digest(prefix: str, text: str) -> str:
+    return "%s_%s" % (prefix, hashlib.sha256(text.encode("utf-8")).hexdigest()[:ID_LENGTH])
+
+
+def claim_id(form: str, body) -> str:
+    return _digest("c", "%s\n%s" % (form, canonical(form, body)))
+
+
+def hypothesis_id(statement: str) -> str:
+    return _digest("h", canonical("prose", statement))
+
+
+def proof_id(claim: str, kind: str, body) -> str:
+    if isinstance(body, str):
+        body = json.loads(body)
+    payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
+    return _digest("p", "%s\n%s\n%s" % (claim, kind, payload))
+
+
+def _hash_file(path) -> str:
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return "sha256:%s" % digest.hexdigest()
+
+
+def _as_text(form: str, body) -> str:
+    if form == "prose" or isinstance(body, str):
+        return str(body)
+    return json.dumps(body, sort_keys=True, separators=(",", ":"))
+
+
+class Ledger(Projections):
+    """One research project's store.
+
+    Writing lives here. Reading lives in `Projections`, mixed in above, because
+    the two halves answer to different rules: a write appends and arbitrates a
+    race, a read stays bounded however large the store grows.
+    """
+
+    #: Bytes at or below this size live in the database.
+    INLINE_LIMIT = 1 << 20
+    #: Bytes above this size are never copied; the store keeps a hash and a locator.
+    COPY_LIMIT = 100 << 20
+    #: How long a search stands behind a write.
+    TOKEN_TTL_SECONDS = 900
+
+    def __init__(self, connection: sqlite3.Connection, path: Path):
+        self._conn = connection
+        self._path = Path(path)
+        self._objects = Path(str(path) + ".objects")
+        self.inline_limit = self.INLINE_LIMIT
+        self.copy_limit = self.COPY_LIMIT
+        self.token_ttl_seconds = self.TOKEN_TTL_SECONDS
+
+    # -- opening -----------------------------------------------------------
+
+    @classmethod
+    def create(cls, path) -> "Ledger":
+        path = Path(path)
+        connection = cls._connect(path)
+        connection.executescript(SCHEMA)
+        connection.executescript(_guards())
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, %s)" % STAMP,
+            (SCHEMA_VERSION,),
+        )
+        return cls(connection, path)
+
+    @classmethod
+    def open(cls, path) -> "Ledger":
+        path = Path(path)
+        if not path.exists():
+            raise LedgerError("no ledger at %s" % path)
+        connection = cls._connect(path)
+        found = connection.execute(
+            "SELECT MAX(version) AS version FROM schema_migrations"
+        ).fetchone()["version"]
+        if found is None:
+            raise LedgerError("%s holds no schema version" % path)
+        if found > SCHEMA_VERSION:
+            raise LedgerError(
+                "%s was written by schema version %d; this code speaks %d"
+                % (path, found, SCHEMA_VERSION)
+            )
+        if found < SCHEMA_VERSION:
+            cls._migrate(connection, found)
+        return cls(connection, path)
+
+    @staticmethod
+    def _migrate(connection: sqlite3.Connection, found: int) -> None:
+        pending = sorted(v for v in MIGRATIONS if v > found)
+        missing = [v for v in range(found + 1, SCHEMA_VERSION + 1) if v not in MIGRATIONS]
+        if missing:
+            raise LedgerError(
+                "no migration to schema version %s; this store cannot be carried forward"
+                % ", ".join(str(v) for v in missing)
+            )
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            for version in pending:
+                for statement in MIGRATIONS[version]:
+                    connection.execute(statement)
+                connection.execute(
+                    "INSERT INTO schema_migrations(version, applied_at) VALUES (?, %s)" % STAMP,
+                    (version,),
+                )
+        except Exception:
+            connection.execute("ROLLBACK")
+            raise
+        connection.execute("COMMIT")
+
+    @staticmethod
+    def _connect(path: Path) -> sqlite3.Connection:
+        connection = sqlite3.connect(str(path), isolation_level=None, timeout=30.0)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA busy_timeout=15000")
+        connection.execute("PRAGMA foreign_keys=ON")
+        return connection
+
+    def close(self) -> None:
+        self._conn.close()
+
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """For tests and read-only inspection."""
+        return self._conn
+
+    # -- transactions ------------------------------------------------------
+
+    @contextmanager
+    def _write(self):
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield self._conn
+        except sqlite3.IntegrityError as error:
+            self._conn.execute("ROLLBACK")
+            if "UNIQUE constraint failed" in str(error):
+                raise Conflict(str(error))
+            raise
+        except BaseException:
+            self._conn.execute("ROLLBACK")
+            raise
+        else:
+            self._conn.execute("COMMIT")
+
+    # -- hypotheses --------------------------------------------------------
+
+    def add_hypothesis(self, statement: str, falsifier: str, agent: str, session: str) -> str:
+        identifier = hypothesis_id(statement)
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO hypotheses"
+                "(id, statement, falsifier, created_at, created_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (identifier, statement, falsifier, agent, session),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO hypothesis_status"
+                "(hypothesis_id, parent_seq, status, declared_at, declared_by, session_id) "
+                "VALUES (?, 0, 'open', %s, ?, ?)" % STAMP,
+                (identifier, agent, session),
+            )
+        return identifier
+
+    def declare_status(
+        self,
+        hypothesis: str,
+        status: str,
+        parent_seq: int,
+        agent: str,
+        session: str,
+        reason: str = None,
+        wake_when: str = None,
+        wake_check: str = None,
+    ) -> int:
+        if status == "deferred" and not (wake_when and wake_check):
+            raise Invalid(
+                "a deferred hypothesis needs a wake condition and a cheap way to test it; "
+                "deferral without one is abandonment with better manners"
+            )
+        with self._write() as conn:
+            parent = conn.execute(
+                "SELECT seq FROM hypothesis_status WHERE seq = ? AND hypothesis_id = ?",
+                (parent_seq, hypothesis),
+            ).fetchone()
+            if parent is None:
+                raise Conflict(
+                    "status %r does not belong to hypothesis %s" % (parent_seq, hypothesis)
+                )
+            cursor = conn.execute(
+                "INSERT INTO hypothesis_status"
+                "(hypothesis_id, parent_seq, status, reason, wake_when, wake_check,"
+                " declared_at, declared_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (hypothesis, parent_seq, status, reason, wake_when, wake_check, agent, session),
+            )
+            return cursor.lastrowid
+
+    def triage(
+        self,
+        hypothesis: str,
+        cost: str,
+        consequence: str,
+        reason: str,
+        agent: str,
+        session: str,
+    ) -> int:
+        """Judge what a Hypothesis costs to check and what refuting it settles.
+
+        Both judgements are guesses, so both carry a reason and neither
+        overwrites the last one. A store that only kept the newest judgement
+        would lose the fact that somebody changed their mind, which is the part
+        a later Agent needs.
+        """
+        if cost not in COST_ORDER:
+            raise Invalid(
+                "cost is one of %s; %r says nothing an ordering can use"
+                % (", ".join(COST_ORDER), cost)
+            )
+        if consequence not in CONSEQUENCE_ORDER:
+            raise Invalid(
+                "consequence is one of %s; %r says nothing an ordering can use"
+                % (", ".join(CONSEQUENCE_ORDER), consequence)
+            )
+        if not (reason or "").strip():
+            raise Invalid(
+                "a triage needs the reason behind it; a rank with no reason "
+                "cannot be argued with later"
+            )
+        with self._write() as conn:
+            known = conn.execute(
+                "SELECT 1 FROM hypotheses WHERE id = ?", (hypothesis,)
+            ).fetchone()
+            if known is None:
+                raise Conflict("no hypothesis %s" % hypothesis)
+            state = conn.execute(
+                "SELECT status FROM hypothesis_status WHERE hypothesis_id = ? "
+                "ORDER BY seq DESC LIMIT 1",
+                (hypothesis,),
+            ).fetchone()
+            if state is not None and state["status"] in ("supported", "refuted", "withdrawn"):
+                raise Conflict(
+                    "hypothesis %s is %s; ordering a settled question wastes the queue"
+                    % (hypothesis, state["status"])
+                )
+            cursor = conn.execute(
+                "INSERT INTO triage"
+                "(hypothesis_id, cost, consequence, reason,"
+                " recorded_at, recorded_by, session_id) "
+                "VALUES (?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (hypothesis, cost, consequence, reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def latest_triage(self, hypothesis: str):
+        return self._conn.execute(
+            "SELECT * FROM triage WHERE hypothesis_id = ? ORDER BY seq DESC LIMIT 1",
+            (hypothesis,),
+        ).fetchone()
+
+    def queue(self, limit: int = 20) -> dict:
+        """What to check next, and what nobody has judged yet.
+
+        Decisive before narrowing, and cheap before expensive within that. The
+        cheap decisive check is the one that stops a month of work, so it goes
+        first; an expensive decisive check still outranks a cheap minor one,
+        because refining a line before knowing it is alive is the more
+        expensive mistake.
+
+        Untriaged Hypotheses are listed apart rather than ranked last. An
+        ordering cannot place a question nobody has judged, and pretending
+        otherwise buries it.
+        """
+        rows = self._conn.execute(
+            "SELECT h.id AS id, h.statement AS statement, s.status AS status "
+            "FROM hypotheses h "
+            "JOIN hypothesis_status s ON s.seq = ("
+            "  SELECT seq FROM hypothesis_status WHERE hypothesis_id = h.id"
+            "  ORDER BY seq DESC LIMIT 1) "
+            "WHERE s.status IN ('open','deferred')"
+        ).fetchall()
+
+        ranked, unjudged = [], []
+        for row in rows:
+            judged = self.latest_triage(row["id"])
+            entry = {
+                "hypothesis": row["id"],
+                "statement": row["statement"],
+                "status": row["status"],
+            }
+            if judged is None:
+                unjudged.append(entry)
+                continue
+            entry.update(
+                cost=judged["cost"],
+                consequence=judged["consequence"],
+                reason=judged["reason"],
+                judged_at=judged["recorded_at"],
+                judged_by=judged["recorded_by"],
+            )
+            ranked.append(entry)
+
+        ranked.sort(
+            key=lambda e: (
+                CONSEQUENCE_ORDER.index(e["consequence"]),
+                COST_ORDER.index(e["cost"]),
+                e["hypothesis"],
+            )
+        )
+        unjudged.sort(key=lambda e: e["hypothesis"])
+        return {
+            "next": ranked[:limit],
+            "unjudged": unjudged[:limit],
+            "ranked_total": len(ranked),
+            "unjudged_total": len(unjudged),
+        }
+
+    def status(self, hypothesis: str):
+        return self._conn.execute(
+            "SELECT * FROM hypothesis_status WHERE hypothesis_id = ? "
+            "ORDER BY seq DESC LIMIT 1",
+            (hypothesis,),
+        ).fetchone()
+
+    # -- claims ------------------------------------------------------------
+
+    def search(self, query: str, agent: str, session: str, names=(), limit: int = 10):
+        """Look before you write.
+
+        A Claim id is the hash of its first Phrasing (ADR 0003), so an Agent
+        that fails to find the existing Claim writes a near-duplicate and splits
+        one assertion's Proofs across two rows. The token this returns is what
+        `record` demands.
+        """
+        wanted = set(fold(query).split())
+        named = set(names)
+        candidates = []
+        for row in self._conn.execute(
+            "SELECT c.id AS id, p.body AS body FROM claims c "
+            "JOIN phrasings p ON p.claim_id = c.id "
+            "WHERE p.seq = (SELECT MAX(seq) FROM phrasings WHERE claim_id = c.id)"
+        ):
+            shared_words = len(wanted & set(fold(row["body"]).split()))
+            shared_names = len(
+                named
+                & {
+                    found["name"]
+                    for found in self._conn.execute(
+                        "SELECT name FROM claim_names WHERE claim_id = ?", (row["id"],)
+                    )
+                }
+            )
+            if shared_words >= 2 or shared_names >= 1:
+                candidates.append(
+                    {
+                        "claim": row["id"],
+                        "body": row["body"],
+                        "shared_words": shared_words,
+                        "shared_names": shared_names,
+                    }
+                )
+        candidates.sort(key=lambda item: (-item["shared_words"] - item["shared_names"], item["claim"]))
+        candidates = candidates[:limit]
+
+        token = "t_%s" % secrets.token_hex(8)
+        with self._write() as conn:
+            conn.execute(
+                "INSERT INTO searches(token, query, candidates, made_at, made_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (token, query, json.dumps(candidates), agent, session),
+            )
+        return {"token": token, "candidates": candidates}
+
+    def record(
+        self,
+        form: str,
+        body,
+        falsifier: str,
+        names,
+        proof: dict,
+        relevance: dict,
+        agent: str,
+        session: str,
+        token: str,
+        restatement: str = None,
+    ) -> str:
+        """Write one Claim with its first Proof and Relevance, or write nothing.
+
+        This is the only door into the store for a Claim. It commits at the
+        moment of the observation, because a session that runs out of context
+        never reaches a closing write-back step.
+        """
+        check_claim(
+            form=form, body=body, falsifier=falsifier, names=names, restatement=restatement
+        )
+        kind = proof.get("kind")
+        proof_body = proof.get("body")
+        horizon = proof.get("horizon_days")
+        check_proof(kind, proof_body, horizon)
+        check_relevance(relevance.get("direction"))
+
+        identifier = claim_id(form, body)
+        text = _as_text(form, body)
+        proof_key = proof_id(identifier, kind, proof_body)
+        hypothesis = relevance.get("hypothesis")
+
+        with self._write() as conn:
+            self._require_token(conn, token, agent)
+            if conn.execute(
+                "SELECT 1 FROM hypotheses WHERE id = ?", (hypothesis,)
+            ).fetchone() is None:
+                raise Invalid("no hypothesis %r in this ledger" % hypothesis)
+
+            conn.execute(
+                "INSERT OR IGNORE INTO claims"
+                "(id, form, falsifier, restatement, search_token,"
+                " created_at, created_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (identifier, form, falsifier, restatement, token, agent, session),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO phrasings"
+                "(claim_id, parent_seq, body, written_at, written_by, session_id) "
+                "VALUES (?, 0, ?, %s, ?, ?)" % STAMP,
+                (identifier, text, agent, session),
+            )
+            for name in names:
+                conn.execute(
+                    "INSERT OR IGNORE INTO claim_names(claim_id, name) VALUES (?, ?)",
+                    (identifier, name),
+                )
+            conn.execute(
+                "INSERT OR IGNORE INTO proofs"
+                "(id, claim_id, kind, body, horizon_days, added_at, added_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (
+                    proof_key,
+                    identifier,
+                    kind,
+                    json.dumps(proof_body, sort_keys=True),
+                    horizon,
+                    agent,
+                    session,
+                ),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO relevances"
+                "(claim_id, hypothesis_id, direction, asserted_at, asserted_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (identifier, hypothesis, relevance["direction"], agent, session),
+            )
+        return identifier
+
+    def _require_token(self, conn, token: str, agent: str) -> None:
+        window = "%+d seconds" % -self.token_ttl_seconds
+        found = conn.execute(
+            "SELECT token FROM searches WHERE token = ? AND made_by = ? "
+            "AND made_at > %s" % SHIFTED,
+            (token, agent, window),
+        ).fetchone()
+        if found is None:
+            raise StaleToken(
+                "search before you write: %r is not a fresh search by %s" % (token, agent)
+            )
+
+    def add_phrasing(
+        self,
+        claim: str,
+        body,
+        parent_seq: int,
+        agent: str,
+        session: str,
+        reason: str,
+    ) -> int:
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT INTO phrasings"
+                "(claim_id, parent_seq, body, reason, written_at, written_by, session_id) "
+                "VALUES (?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (claim, parent_seq, str(body), reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def phrasings(self, claim: str):
+        return list(
+            self._conn.execute(
+                "SELECT * FROM phrasings WHERE claim_id = ? ORDER BY seq", (claim,)
+            )
+        )
+
+    # -- relevances --------------------------------------------------------
+
+    def add_relevance(
+        self, claim: str, hypothesis: str, direction: str, agent: str, session: str
+    ) -> None:
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO relevances"
+                "(claim_id, hypothesis_id, direction, asserted_at, asserted_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (claim, hypothesis, direction, agent, session),
+            )
+
+    # -- leases ------------------------------------------------------------
+
+    def take_lease(self, resource: str, holder: str, session: str, seconds: int) -> int:
+        modifier = "%+d seconds" % seconds
+        with self._write() as conn:
+            tip = conn.execute(
+                "SELECT l.seq, l.holder, l.expires_at, r.lease_seq AS released "
+                "FROM leases l LEFT JOIN lease_releases r ON r.lease_seq = l.seq "
+                "WHERE l.resource = ? ORDER BY l.seq DESC LIMIT 1",
+                (resource,),
+            ).fetchone()
+            parent = 0
+            if tip is not None:
+                parent = tip["seq"]
+                live = conn.execute(
+                    "SELECT ? > %s AS live" % STAMP, (tip["expires_at"],)
+                ).fetchone()["live"]
+                if tip["released"] is None and live:
+                    raise LeaseHeld(
+                        "%s is held by %s until %s" % (resource, tip["holder"], tip["expires_at"])
+                    )
+            cursor = conn.execute(
+                "INSERT INTO leases"
+                "(resource, parent_seq, holder, session_id, taken_at, expires_at) "
+                "VALUES (?, ?, ?, ?, %s, %s)" % (STAMP, SHIFTED),
+                (resource, parent, holder, session, modifier),
+            )
+            return cursor.lastrowid
+
+    def release_lease(self, lease_seq: int, agent: str) -> None:
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO lease_releases(lease_seq, released_at, released_by) "
+                "VALUES (?, %s, ?)" % STAMP,
+                (lease_seq, agent),
+            )
+
+    def live_lease(self, resource: str):
+        return self._conn.execute(
+            "SELECT l.* FROM leases l LEFT JOIN lease_releases r ON r.lease_seq = l.seq "
+            "WHERE l.resource = ? AND r.lease_seq IS NULL AND l.expires_at > %s "
+            "ORDER BY l.seq DESC LIMIT 1" % STAMP,
+            (resource,),
+        ).fetchone()
+
+    def abandoned_leases(self):
+        return list(
+            self._conn.execute(
+                "SELECT l.* FROM leases l LEFT JOIN lease_releases r ON r.lease_seq = l.seq "
+                "WHERE r.lease_seq IS NULL AND l.expires_at <= %s ORDER BY l.seq" % STAMP
+            )
+        )
+
+    # -- judgements --------------------------------------------------------
+
+    def add_proof(self, claim: str, proof: dict, agent: str, session: str) -> str:
+        """Attach another route to an existing Claim. Two routes are corroboration."""
+        kind = proof.get("kind")
+        body = proof.get("body")
+        horizon = proof.get("horizon_days")
+        check_proof(kind, body, horizon)
+        if self._conn.execute("SELECT 1 FROM claims WHERE id = ?", (claim,)).fetchone() is None:
+            raise LedgerError("no claim %s in this ledger" % claim)
+        identifier = proof_id(claim, kind, body)
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO proofs"
+                "(id, claim_id, kind, body, horizon_days, added_at, added_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (identifier, claim, kind, json.dumps(body, sort_keys=True), horizon,
+                 agent, session),
+            )
+        return identifier
+
+    def retract(self, claim: str, because: str, reason: str, agent: str, session: str,
+                run_seq: int = None, other_claim_id: str = None) -> int:
+        """Withdraw a Claim, pointing at what made you.
+
+        An unexplained retraction erases the record this store exists to keep,
+        so the store demands one of three things it can follow.
+        """
+        if because not in ("failing_run", "contradicting_claim", "withdrawn"):
+            raise Invalid(
+                "a retraction cites a failing_run, a contradicting_claim, or is withdrawn"
+            )
+        if not reason or not reason.strip():
+            raise Invalid("a retraction needs its reason in words")
+        if because == "failing_run":
+            if run_seq is None:
+                raise Invalid("a retraction citing a failing run needs that run")
+            if self.run_row(run_seq) is None:
+                raise LedgerError("no run %s in this ledger" % run_seq)
+        if because == "contradicting_claim":
+            if other_claim_id is None:
+                raise Invalid("a retraction citing another claim needs that claim")
+            if self._conn.execute(
+                "SELECT 1 FROM claims WHERE id = ?", (other_claim_id,)
+            ).fetchone() is None:
+                raise LedgerError("no claim %s in this ledger" % other_claim_id)
+
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT INTO retractions"
+                "(claim_id, because, run_seq, other_claim_id, reason,"
+                " retracted_at, retracted_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (claim, because, run_seq, other_claim_id, reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def declare_contradiction(self, claim_a: str, claim_b: str, reason: str,
+                              agent: str, session: str) -> int:
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT INTO contradictions"
+                "(claim_a, claim_b, reason, declared_at, declared_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (claim_a, claim_b, reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def readback(self, claim: str, usable: bool, agent: str, session: str,
+                 note: str = None) -> int:
+        """Record whether a later reader could act on this Claim."""
+        if not usable and not (note and note.strip()):
+            raise Invalid("say what you could not act on, or the report teaches nobody")
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT INTO readbacks(claim_id, usable, note, read_at, read_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (claim, 1 if usable else 0, note, agent, session),
+            )
+            return cursor.lastrowid
+
+    def merge(self, alias: str, survivor: str, reason: str, agent: str, session: str) -> int:
+        """Record that two Canonical Names meant one thing. Claims stay as written."""
+        if alias == survivor:
+            raise LedgerError("a name cannot merge into itself")
+        if self.resolve_name(survivor) == alias:
+            raise LedgerError(
+                "%s already resolves to %s; merging back would close a loop" % (survivor, alias)
+            )
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO merges"
+                "(alias, survivor, reason, merged_at, merged_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (alias, survivor, reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def retract_merge(self, merge_seq: int, reason: str, agent: str) -> None:
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO merge_retractions"
+                "(merge_seq, reason, retracted_at, retracted_by) VALUES (?, ?, %s, ?)" % STAMP,
+                (merge_seq, reason, agent),
+            )
+
+    # -- proofs and runs ---------------------------------------------------
+
+    def proof(self, proof_id: str):
+        return self._conn.execute(
+            "SELECT * FROM proofs WHERE id = ?", (proof_id,)
+        ).fetchone()
+
+    def proofs_of(self, claim: str):
+        return list(
+            self._conn.execute(
+                "SELECT * FROM proofs WHERE claim_id = ? ORDER BY added_at, id", (claim,)
+            )
+        )
+
+    def runs(self, proof_id: str):
+        return list(
+            self._conn.execute(
+                "SELECT * FROM runs WHERE proof_id = ? ORDER BY seq", (proof_id,)
+            )
+        )
+
+    def run_row(self, seq: int):
+        return self._conn.execute("SELECT * FROM runs WHERE seq = ?", (seq,)).fetchone()
+
+    def fingerprint(self, inputs=(), tools=(), cwd=None):
+        """Overridable so a test can move the environment without moving a machine."""
+        return environment_fingerprint(inputs=inputs, tools=tools, cwd=cwd)
+
+    def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
+            require_lease: bool = True):
+        """Execute an execution Proof and record what happened.
+
+        There is no verdict parameter, and there will not be one. An Agent that
+        could state the verdict could state it without running anything, and
+        nothing in the store would know. See docs/adr/0007.
+
+        The fingerprint describes where the ledger lives, not where the command
+        ran, so a later staleness check can recompute it without storing a path.
+        """
+        row = self.proof(proof_id)
+        if row is None:
+            raise LedgerError("no proof %s in this ledger" % proof_id)
+        if row["kind"] != "execution":
+            raise LedgerError(
+                "a %s proof is attested, not run: %s" % (row["kind"], proof_id)
+            )
+
+        body = json.loads(row["body"])
+        inputs = list(body.get("inputs", ()))
+        timeout = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
+        work_dir = Path(cwd) if cwd else self._path.parent
+
+        lease = None
+        if require_lease:
+            lease = self.take_lease("proof:%s" % proof_id, agent, session, seconds=timeout + 60)
+        try:
+            record, digest = self.fingerprint(
+                inputs=inputs, tools=body.get("tools", ()), cwd=self._path.parent
+            )
+            unusable = [
+                name for name in inputs
+                if self.artifact_state(name) in ("purged", "missing")
+            ]
+            result = None
+            if unusable:
+                verdict = "error"
+                note = "input %s is purged or missing" % ", ".join(unusable)
+            else:
+                result = execute(body["command"], cwd=work_dir, timeout=timeout)
+                verdict, note = verdict_for(body["expect"], result)
+
+            output = None
+            if result is not None and result["stdout"]:
+                output = self.add_bytes(
+                    result["stdout"].encode("utf-8"),
+                    agent=agent,
+                    session=session,
+                    media_type="text/plain",
+                    made_by_command=body["command"],
+                    made_from=inputs,
+                    environment=record,
+                )
+
+            with self._write() as conn:
+                cursor = conn.execute(
+                    "INSERT INTO runs"
+                    "(proof_id, how, verdict, exit_code, output_digest, inputs,"
+                    " environment, environment_digest, note, ran_at, ran_by, session_id) "
+                    "VALUES (?, 'executed', ?, ?, ?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                    (
+                        proof_id,
+                        verdict,
+                        result["exit_code"] if result else None,
+                        output,
+                        json.dumps(inputs),
+                        json.dumps(record, sort_keys=True),
+                        digest,
+                        note,
+                        agent,
+                        session,
+                    ),
+                )
+                seq = cursor.lastrowid
+        finally:
+            if lease is not None:
+                self.release_lease(lease, agent)
+        return self.run_row(seq)
+
+    def attest(self, proof_id: str, verdict: str, agent: str, session: str, note: str,
+               observed_at: str = None) -> int:
+        """Record an Agent's judgement of a Proof no machine can run."""
+        row = self.proof(proof_id)
+        if row is None:
+            raise LedgerError("no proof %s in this ledger" % proof_id)
+        if row["kind"] == "execution":
+            raise LedgerError(
+                "an execution proof is run by the store, not attested: %s" % proof_id
+            )
+        if verdict not in VERDICTS:
+            raise Invalid("verdict %r is not one of %s" % (verdict, ", ".join(VERDICTS)))
+        if not note or not note.strip():
+            raise Invalid("an attested run needs the reason the Agent judged it so")
+
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT INTO runs"
+                "(proof_id, how, verdict, note, observed_at, ran_at, ran_by, session_id) "
+                "VALUES (?, 'attested', ?, ?, ?, %s, ?, ?)" % STAMP,
+                (proof_id, verdict, note, observed_at, agent, session),
+            )
+            return cursor.lastrowid
+
+    def supersede(self, new_claim: str, old_claim: str, agent: str, session: str,
+                  reason: str) -> int:
+        with self._write() as conn:
+            cursor = conn.execute(
+                "INSERT OR IGNORE INTO supersessions"
+                "(old_claim_id, new_claim_id, reason, declared_at, declared_by, session_id) "
+                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+                (old_claim, new_claim, reason, agent, session),
+            )
+            return cursor.lastrowid
+
+    def superseded(self, claim: str) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM supersessions WHERE old_claim_id = ? LIMIT 1", (claim,)
+            ).fetchone()
+            is not None
+        )
+
+    def run_state(self, seq: int) -> dict:
+        """Does this Run's verdict still apply?
+
+        Each Proof kind ages for its own reason, so each has its own rule and
+        none inherits another's.
+        """
+        run = self.run_row(seq)
+        if run is None:
+            raise LedgerError("no run %s in this ledger" % seq)
+        proof = self.proof(run["proof_id"])
+        body = json.loads(proof["body"])
+        age = self._conn.execute(
+            "SELECT julianday('now') - julianday(?) AS days", (run["ran_at"],)
+        ).fetchone()["days"]
+
+        def answer(state, reason=None):
+            return {"state": state, "reason": reason, "age_days": age}
+
+        if proof["kind"] == "execution":
+            for name in json.loads(run["inputs"] or "[]"):
+                state = self.artifact_state(name)
+                if state in ("purged", "missing"):
+                    return answer("stale", "input %s is %s" % (name, state))
+                if state == "locator" and not self.rehash(name):
+                    return answer("stale", "input %s drifted from its hash" % name)
+            _, current = self.fingerprint(
+                inputs=json.loads(run["inputs"] or "[]"),
+                tools=body.get("tools", ()),
+                cwd=self._path.parent,
+            )
+            if current != run["environment_digest"]:
+                return answer("stale", "the environment moved since this run")
+            return answer("fresh")
+
+        if proof["kind"] == "citation":
+            horizon = proof["horizon_days"]
+            # `>=`, not `>`: a horizon of zero means the citation has no shelf
+            # life, and julianday counts whole milliseconds, so a Run read in
+            # the millisecond it was written has an age of exactly zero.
+            if horizon is not None and age >= horizon:
+                return answer("stale", "past its horizon of %s days" % horizon)
+            return answer("fresh")
+
+        if proof["kind"] == "derivation":
+            for premise in body.get("premises", ()):
+                if self.superseded(premise):
+                    return answer("stale", "premise %s was superseded" % premise)
+            return answer("fresh")
+
+        return answer("aged")
+
+    # -- artifacts ---------------------------------------------------------
+
+    def object_path(self, digest: str) -> Path:
+        """Where a copied Artifact lives, sharded so no directory grows huge."""
+        stem = digest.split(":", 1)[1]
+        return self._objects / stem[:2] / stem[2:]
+
+    def add_bytes(
+        self,
+        data: bytes,
+        agent: str,
+        session: str,
+        media_type: str = None,
+        made_by_command=None,
+        made_from=(),
+        environment=None,
+    ) -> str:
+        digest = "sha256:%s" % hashlib.sha256(data).hexdigest()
+        self._refuse_if_purged(digest)
+        storage = "inline" if len(data) <= self.inline_limit else "file"
+        if storage == "file":
+            self._write_object(digest, data)
+        self._insert_artifact(
+            digest=digest,
+            size_bytes=len(data),
+            media_type=media_type,
+            storage=storage,
+            locator=None,
+            data=data if storage == "inline" else None,
+            agent=agent,
+            session=session,
+            made_by_command=made_by_command,
+            made_from=made_from,
+            environment=environment,
+        )
+        return digest
+
+    def add_file(
+        self,
+        path,
+        agent: str,
+        session: str,
+        media_type: str = None,
+        made_by_command=None,
+        made_from=(),
+        environment=None,
+    ) -> str:
+        path = Path(path)
+        if not path.is_absolute():
+            path = path.absolute()
+        size = path.stat().st_size
+        digest = _hash_file(path)
+        self._refuse_if_purged(digest)
+
+        data = None
+        locator = None
+        if size <= self.inline_limit:
+            storage = "inline"
+            data = path.read_bytes()
+        elif size <= self.copy_limit:
+            storage = "file"
+            target = self.object_path(digest)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(str(path), str(target))
+        else:
+            storage = "locator"
+            locator = str(path)
+
+        self._insert_artifact(
+            digest=digest,
+            size_bytes=size,
+            media_type=media_type,
+            storage=storage,
+            locator=locator,
+            data=data,
+            agent=agent,
+            session=session,
+            made_by_command=made_by_command,
+            made_from=made_from,
+            environment=environment,
+        )
+        return digest
+
+    def _insert_artifact(
+        self, digest, size_bytes, media_type, storage, locator, data,
+        agent, session, made_by_command, made_from, environment,
+    ) -> None:
+        command = None
+        if made_by_command is not None:
+            command = json.dumps(made_by_command)
+        sources = json.dumps(list(made_from)) if made_from else None
+        environment_text = None
+        environment_key = None
+        if environment is not None:
+            environment_text = json.dumps(environment, sort_keys=True)
+            environment_key = "sha256:%s" % hashlib.sha256(
+                environment_text.encode("utf-8")
+            ).hexdigest()
+
+        with self._write() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO artifacts"
+                "(digest, size_bytes, media_type, storage, locator, made_by_command,"
+                " made_from, environment, environment_digest,"
+                " recorded_at, recorded_by, session_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+                (
+                    digest, size_bytes, media_type, storage, locator, command,
+                    sources, environment_text, environment_key, agent, session,
+                ),
+            )
+            if data is not None:
+                conn.execute(
+                    "INSERT OR IGNORE INTO artifact_bytes(digest, bytes) VALUES (?, ?)",
+                    (digest, sqlite3.Binary(data)),
+                )
+
+    def _write_object(self, digest: str, data: bytes) -> None:
+        target = self.object_path(digest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    def artifact(self, digest: str):
+        return self._conn.execute(
+            "SELECT * FROM artifacts WHERE digest = ?", (digest,)
+        ).fetchone()
+
+    def artifact_state(self, digest: str) -> str:
+        if self._is_purged(digest):
+            return "purged"
+        row = self.artifact(digest)
+        if row is None:
+            return "missing"
+        return row["storage"]
+
+    def read_artifact(self, digest: str) -> bytes:
+        state = self.artifact_state(digest)
+        if state == "purged":
+            raise LedgerError("%s was purged; the hash stands and the bytes are gone" % digest)
+        if state == "missing":
+            raise LedgerError("no artifact %s in this ledger" % digest)
+        if state == "locator":
+            row = self.artifact(digest)
+            raise LedgerError(
+                "%s is too large to copy; it lives at %s" % (digest, row["locator"])
+            )
+        if state == "inline":
+            row = self._conn.execute(
+                "SELECT bytes FROM artifact_bytes WHERE digest = ?", (digest,)
+            ).fetchone()
+            return bytes(row["bytes"])
+        target = self.object_path(digest)
+        if not target.exists():
+            raise LedgerError("%s is recorded as copied but its object is gone" % digest)
+        return target.read_bytes()
+
+    def rehash(self, digest: str) -> bool:
+        """Does the Artifact still hash to the name it was given?"""
+        state = self.artifact_state(digest)
+        if state == "missing":
+            raise LedgerError("no artifact %s in this ledger" % digest)
+        if state == "purged":
+            return False
+        if state == "inline":
+            stored = self.read_artifact(digest)
+            return "sha256:%s" % hashlib.sha256(stored).hexdigest() == digest
+        target = (
+            self.object_path(digest)
+            if state == "file"
+            else Path(self.artifact(digest)["locator"])
+        )
+        if not target.exists():
+            return False
+        return _hash_file(target) == digest
+
+    def purge(self, digest: str, reason: str, agent: str) -> None:
+        """Drop an Artifact's bytes and keep everything else. See docs/adr/0013."""
+        if self.artifact(digest) is None:
+            raise LedgerError("no artifact %s in this ledger" % digest)
+        with self._write() as conn:
+            conn.execute("DELETE FROM artifact_bytes WHERE digest = ?", (digest,))
+            conn.execute(
+                "INSERT INTO purges(digest, reason, purged_at, purged_by) "
+                "VALUES (?, ?, %s, ?)" % STAMP,
+                (digest, reason, agent),
+            )
+        target = self.object_path(digest)
+        if target.exists():
+            target.unlink()
+
+    def _is_purged(self, digest: str) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM purges WHERE digest = ? LIMIT 1", (digest,)
+            ).fetchone()
+            is not None
+        )
+
+    def _refuse_if_purged(self, digest: str) -> None:
+        if self._is_purged(digest):
+            raise LedgerError(
+                "%s was purged; storing those bytes again would undo it" % digest
+            )
+
+    # -- reading -----------------------------------------------------------
+
+    def count(self, table: str) -> int:
+        if table not in APPEND_ONLY and table not in ("artifact_bytes", "schema_migrations"):
+            raise LedgerError("unknown table %r" % table)
+        return self._conn.execute("SELECT COUNT(*) AS n FROM %s" % table).fetchone()["n"]

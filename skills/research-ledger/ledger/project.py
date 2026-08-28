@@ -1,0 +1,336 @@
+"""Reading the store.
+
+Entry has to cost the same on day one and in year two, so every list here is
+capped and the counts that are not capped are aggregates. The store computes and
+never decides: a broken Claim is reported, not retracted, and a contradiction it
+worked out for itself is a candidate, not a fact. See Q11, Q16, Q17 and Q18.
+"""
+
+from __future__ import annotations
+
+import json
+
+from ledger.runner import execute
+
+#: Ordered weakest to strongest. A grade names the strongest kind that holds a
+#: fresh passing Run.
+KIND_STRENGTH = ("measurement", "citation", "derivation", "execution")
+
+WAKE_TIMEOUT = 15
+
+
+class Projections:
+    """Read-side of the ledger. Mixed into `Ledger`."""
+
+    # -- claims ------------------------------------------------------------
+
+    def current_phrasing(self, claim: str) -> str:
+        row = self._conn.execute(
+            "SELECT body FROM phrasings WHERE claim_id = ? ORDER BY seq DESC LIMIT 1",
+            (claim,),
+        ).fetchone()
+        return row["body"] if row else ""
+
+    def reads_as(self, claim: str) -> str:
+        """What a reader with no memory of the session sees.
+
+        A quantity's body is a mapping and a relation's is an expression, so
+        neither reads as a sentence. That is what the Standalone Restatement is
+        for, and a Dossier that showed raw JSON would waste it.
+        """
+        row = self._conn.execute(
+            "SELECT form, restatement FROM claims WHERE id = ?", (claim,)
+        ).fetchone()
+        phrasing = self.current_phrasing(claim)
+        if row is None or row["form"] == "prose" or not row["restatement"]:
+            return phrasing
+        return row["restatement"]
+
+    def names_of(self, claim: str):
+        return [
+            row["name"]
+            for row in self._conn.execute(
+                "SELECT name FROM claim_names WHERE claim_id = ? ORDER BY name", (claim,)
+            )
+        ]
+
+    def is_retracted(self, claim: str) -> bool:
+        return (
+            self._conn.execute(
+                "SELECT 1 FROM retractions WHERE claim_id = ? LIMIT 1", (claim,)
+            ).fetchone()
+            is not None
+        )
+
+    def is_broken(self, claim: str) -> bool:
+        """Did a Proof of this Claim pass, and then a later Run fail?"""
+        row = self._conn.execute(
+            "SELECT 1 FROM runs passed JOIN runs failed "
+            "ON failed.seq > passed.seq "
+            "WHERE passed.verdict = 'pass' AND failed.verdict = 'fail' "
+            "AND passed.proof_id IN (SELECT id FROM proofs WHERE claim_id = ?) "
+            "AND failed.proof_id IN (SELECT id FROM proofs WHERE claim_id = ?) LIMIT 1",
+            (claim, claim),
+        ).fetchone()
+        return row is not None
+
+    def grade(self, claim: str) -> dict:
+        """Three facts, never one score. See docs/adr for why a score would lie."""
+        agents = set()
+        kinds = set()
+        for proof in self.proofs_of(claim):
+            for run in self.runs(proof["id"]):
+                if run["verdict"] != "pass":
+                    continue
+                if self.run_state(run["seq"])["state"] == "stale":
+                    continue
+                agents.add(run["ran_by"])
+                kinds.add(proof["kind"])
+        strongest = None
+        for kind in KIND_STRENGTH:
+            if kind in kinds:
+                strongest = kind
+        return {"strongest": strongest, "agents": len(agents), "kinds": len(kinds)}
+
+    def summary_of(self, claim: str) -> dict:
+        return {
+            "claim": claim,
+            "body": self.reads_as(claim),
+            "stated": self.current_phrasing(claim),
+            "names": self.names_of(claim),
+            "grade": self.grade(claim),
+        }
+
+    def unusable_claims(self):
+        """Claims an Agent met and could not act on. The wording signal."""
+        return [
+            {"claim": row["claim_id"], "reports": row["reports"],
+             "body": self.reads_as(row["claim_id"])}
+            for row in self._conn.execute(
+                "SELECT claim_id, COUNT(*) AS reports FROM readbacks "
+                "WHERE usable = 0 GROUP BY claim_id ORDER BY reports DESC, claim_id"
+            )
+        ]
+
+    # -- names -------------------------------------------------------------
+
+    def resolve_name(self, name: str) -> str:
+        """Follow live Merges to the surviving name."""
+        seen = {name}
+        while True:
+            row = self._conn.execute(
+                "SELECT m.survivor FROM merges m "
+                "LEFT JOIN merge_retractions r ON r.merge_seq = m.seq "
+                "WHERE m.alias = ? AND r.merge_seq IS NULL "
+                "ORDER BY m.seq DESC LIMIT 1",
+                (name,),
+            ).fetchone()
+            if row is None or row["survivor"] in seen:
+                return name
+            name = row["survivor"]
+            seen.add(name)
+
+    def resolved_names_of(self, claim: str):
+        return {self.resolve_name(name) for name in self.names_of(claim)}
+
+    # -- one hypothesis ----------------------------------------------------
+
+    def claims_bearing_on(self, hypothesis: str):
+        return [
+            row["claim_id"]
+            for row in self._conn.execute(
+                "SELECT DISTINCT claim_id FROM relevances WHERE hypothesis_id = ? "
+                "ORDER BY claim_id",
+                (hypothesis,),
+            )
+        ]
+
+    def directions_on(self, claim: str, hypothesis: str):
+        return {
+            row["direction"]
+            for row in self._conn.execute(
+                "SELECT DISTINCT direction FROM relevances "
+                "WHERE claim_id = ? AND hypothesis_id = ?",
+                (claim, hypothesis),
+            )
+        }
+
+    def _quantity_interval(self, claim: str):
+        try:
+            body = json.loads(self.current_phrasing(claim))
+        except ValueError:
+            return None
+        if not isinstance(body, dict) or "value" not in body:
+            return None
+        span = body.get("tolerance", 0)
+        return body.get("unit"), body["value"] - span, body["value"] + span
+
+    def contradiction_candidates(self, claims, cap: int = 5):
+        """Quantities that share a name and cannot both be right.
+
+        Two Claims pulling opposite ways on one Hypothesis are ordinary
+        research, not a contradiction, so nothing here looks at direction.
+        """
+        declared = {
+            frozenset((row["claim_a"], row["claim_b"]))
+            for row in self._conn.execute("SELECT claim_a, claim_b FROM contradictions")
+        }
+        measured = []
+        for claim in claims:
+            interval = self._quantity_interval(claim)
+            if interval is not None:
+                measured.append((claim, interval, self.resolved_names_of(claim)))
+
+        found = []
+        for index, (claim, interval, names) in enumerate(measured):
+            for other, other_interval, other_names in measured[index + 1:]:
+                if frozenset((claim, other)) in declared:
+                    continue
+                if interval[0] != other_interval[0] or not (names & other_names):
+                    continue
+                if interval[2] < other_interval[1] or other_interval[2] < interval[1]:
+                    found.append(
+                        {
+                            "claims": [claim, other],
+                            "shared": sorted(names & other_names),
+                            "reason": "%s and %s cannot both hold"
+                            % (self.reads_as(claim), self.reads_as(other)),
+                        }
+                    )
+        return found[:cap]
+
+    def computed_status(self, counts: dict) -> str:
+        if counts["supports"] > counts["refutes"] and counts["supports"] > 0:
+            return "supported"
+        if counts["refutes"] > counts["supports"]:
+            return "refuted"
+        return "open"
+
+    def dossier(self, hypothesis: str, cap: int = 5, agent: str = None) -> dict:
+        row = self._conn.execute(
+            "SELECT * FROM hypotheses WHERE id = ?", (hypothesis,)
+        ).fetchone()
+        if row is None:
+            raise LookupError("no hypothesis %s in this ledger" % hypothesis)
+        status_row = self.status(hypothesis)
+
+        counts = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
+        supporting, refuting, disputed, unproven, broken, stale = [], [], [], [], [], []
+
+        for claim in self.claims_bearing_on(hypothesis):
+            directions = self.directions_on(claim, hypothesis)
+            retracted = self.is_retracted(claim)
+            if len(directions) > 1:
+                counts["disputed"] += 1
+                if not retracted:
+                    disputed.append(
+                        dict(self.summary_of(claim), directions=sorted(directions))
+                    )
+                continue
+            direction = directions.pop()
+            counts[direction] += 1
+            if retracted:
+                continue
+
+            summary = self.summary_of(claim)
+            if direction == "supports":
+                supporting.append(summary)
+            elif direction == "refutes":
+                refuting.append(summary)
+
+            proofs = self.proofs_of(claim)
+            if not any(self.runs(proof["id"]) for proof in proofs):
+                unproven.append(summary)
+            if self.is_broken(claim):
+                broken.append(summary)
+            for proof in proofs:
+                for run in self.runs(proof["id"]):
+                    state = self.run_state(run["seq"])
+                    if state["state"] == "stale":
+                        stale.append(
+                            {"claim": claim, "run": run["seq"], "kind": proof["kind"],
+                             "reason": state["reason"]}
+                        )
+
+        def by_strength(item):
+            grade = item["grade"]
+            rank = KIND_STRENGTH.index(grade["strongest"]) if grade["strongest"] else -1
+            return (-rank, -grade["agents"], item["claim"])
+
+        supporting.sort(key=by_strength)
+        refuting.sort(key=by_strength)
+
+        declared = status_row["status"] if status_row else "open"
+        computed = self.computed_status(counts)
+
+        return {
+            # `hypothesis` is an id everywhere in this codebase, so the row it
+            # names sits under its own key. One key, one kind of thing: a
+            # reader who has seen `hypothesis` once should not have to check
+            # which command produced it.
+            "hypothesis": row["id"],
+            "subject": row,
+            # `status` is a status row everywhere, so these bare lifecycle
+            # words are states, matching the word already used for artifacts.
+            "declared_state": declared,
+            "computed_state": computed,
+            "declaration_disagrees": declared not in ("open", "deferred")
+            and declared != computed,
+            "counts": counts,
+            "supporting": supporting[:cap],
+            "refuting": refuting[:cap],
+            "disputed": disputed[:cap],
+            "unproven": unproven[:cap],
+            "broken": broken[:cap],
+            "stale": stale[:cap],
+            "contradictions": {
+                "declared": [
+                    dict(found)
+                    for found in self._conn.execute(
+                        "SELECT * FROM contradictions WHERE claim_a IN "
+                        "(SELECT claim_id FROM relevances WHERE hypothesis_id = ?) "
+                        "ORDER BY seq LIMIT ?",
+                        (hypothesis, cap),
+                    )
+                ],
+                "candidates": self.contradiction_candidates(
+                    self.claims_bearing_on(hypothesis), cap=cap
+                ),
+            },
+            "readback_due": self.readback_due(hypothesis, agent) if agent else None,
+        }
+
+    def readback_due(self, hypothesis: str, agent: str):
+        """One ageing Claim this Agent has not read back. Nobody volunteers."""
+        row = self._conn.execute(
+            "SELECT c.id FROM claims c "
+            "WHERE c.id IN (SELECT claim_id FROM relevances WHERE hypothesis_id = ?) "
+            "AND NOT EXISTS (SELECT 1 FROM readbacks r WHERE r.claim_id = c.id "
+            "AND r.read_by = ?) "
+            "ORDER BY c.created_at LIMIT 1",
+            (hypothesis, agent),
+        ).fetchone()
+        return self.summary_of(row["id"]) if row else None
+
+    # -- across the store --------------------------------------------------
+
+    def wake_list(self, cap: int = 5):
+        """Deferred Hypotheses whose Wake Condition now tests true."""
+        awake = []
+        for row in self._conn.execute(
+            "SELECT s.* FROM hypothesis_status s WHERE s.status = 'deferred' "
+            "AND s.seq = (SELECT MAX(seq) FROM hypothesis_status "
+            "WHERE hypothesis_id = s.hypothesis_id) ORDER BY s.seq"
+        ):
+            result = execute(row["wake_check"], cwd=self._path.parent, timeout=WAKE_TIMEOUT)
+            if result["exit_code"] == 0:
+                awake.append(
+                    {
+                        "hypothesis": row["hypothesis_id"],
+                        "wake_when": row["wake_when"],
+                        "deferred_because": row["reason"],
+                    }
+                )
+            if len(awake) == cap:
+                break
+        return awake

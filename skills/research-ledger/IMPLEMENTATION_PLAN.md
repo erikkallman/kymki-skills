@@ -1,0 +1,309 @@
+# Ledger implementation plan
+
+A store where several Agents record small verifiable Claims against a
+Hypothesis, work at different times, and never overwrite each other.
+
+The vocabulary is in [CONTEXT.md](./CONTEXT.md). The decisions and what they cost
+are in [docs/adr](./docs/adr). This file holds only the build order.
+
+`EVALUATION.md` argued for a six-type graph. The grilling session cut it to
+seven record types and moved the questions into Hypotheses. Keep the memo: it
+records what the design looked like before that cut.
+
+## Shape
+
+Twenty tables, every write an INSERT, no UPDATE anywhere in the source, and one
+DELETE that only ever touches `artifact_bytes`.
+
+Ids are content hashes. Timestamps are written by the database. Races are
+arbitrated by unique indexes on (subject, replaced row), so the loser gets a
+constraint violation and re-reads.
+
+## Environment
+
+Python 3.9 or later, standard library only, SQLite in WAL mode. Zero
+dependencies is a requirement, not a preference: an Agent has to run this
+wherever it lands, and a store that needs an environment built first is a store
+nobody opens.
+
+Development runs against the `research-ledger` conda environment, pinned to
+3.12 by `environment.yml`. The interpreter is the only thing it pins, because
+there is nothing else to pin.
+
+```bash
+conda env create -f environment.yml
+conda activate research-ledger
+python -m unittest discover -s tests
+```
+
+Every change must also pass on the system 3.9, which is the compatibility
+check that keeps the "runs anywhere" claim honest:
+
+```bash
+/usr/bin/env python3 -m unittest discover -s tests
+```
+
+Run the suite with warnings promoted before committing. A leaked file handle
+prints a warning that nobody reads, and the next real warning hides behind it:
+
+```bash
+python -W error::ResourceWarning -m unittest discover -s tests
+```
+
+## Stage 1: the append-only core
+
+**Goal**: `ledger/store.py` with the schema, content-addressed ids, database
+clock, append-only triggers, the status chain, and the Lease chain.
+**Success Criteria**: eight writer processes on one file produce no lost writes,
+no duplicate Claims, and no `database is locked`. No UPDATE statement exists in
+the source.
+**Tests**: two Agents writing the same sentence produce one Claim row; UPDATE
+and DELETE on every populated append-only table raise, and every table carries
+both guards; two status transitions from one parent, exactly one commits and the
+other raises a constraint violation; a Lease cannot be taken while live; an
+expired Lease can be taken; a Lease that expires unreleased stays readable as a
+crash record; an eight-process writer test asserts final row counts; a source
+scan finds no UPDATE and no DELETE outside `artifact_bytes`.
+**Status**: Complete. 32 tests pass on Python 3.12 and on 3.9.
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+## Stage 2: writing a Claim honestly
+
+**Goal**: structural validation, the search-then-write token, Artifact ingest
+with three storage modes and provenance, `purge`.
+**Success Criteria**: a Claim cannot enter without a Falsifier, a Proof, a
+Relevance, and a fresh search token. No wording rule exists in the validator.
+**Tests**: each structural rejection has a failing case and a passing one; a
+hedged, first-person, rambling Claim passes, because the validator holds no
+wording rule; a write with no token, an unknown token, another Agent's token, or
+a stale token is refused; a refused Claim writes nothing at all; Artifacts store
+inline below the limit, as a copied object above it, and as hash plus locator
+above the copy limit; a re-hash detects an edited object and an edited locator;
+`purge` drops bytes, keeps the hash, appends a tombstone, and refuses to let the
+same bytes back in.
+**Status**: Complete. 106 tests pass on Python 3.12 and on 3.9. Runs resting on
+a purged Artifact read as Stale in Stage 3, where Runs exist.
+
+## Stage 3: running Proofs
+
+**Goal**: the executor for `execution` Proofs, the environment fingerprint, the
+attestation path for the three kinds that cannot execute, and derived staleness.
+**Success Criteria**: a caller can never supply the verdict of an executed Run.
+**Tests**: a passing command records `pass`, a non-zero exit records `fail`, a
+timeout records `error`, and a command that cannot start records `error` rather
+than `fail`; the fingerprint moves when an input Artifact changes and not when
+the wall clock does; `attest` refuses an `execution` Proof and `run` refuses
+every other kind; `run` has no verdict parameter, asserted by reading its
+signature; a Run releases its Lease even when the command fails; six runners
+racing one leased Proof produce one Run; each staleness rule fires for its own
+kind and no other.
+**Status**: Complete. 161 tests pass on Python 3.12 and on 3.9.
+
+## Stage 4: reading the store
+
+**Goal**: the Dossier with capped sections, the Grade tuple, contradiction
+candidates, disputed Relevances, the wake list, and Readback recording.
+**Success Criteria**: the entry read stays a fixed size as the store grows from
+30 Claims to 5000.
+**Tests**: every section respects its cap; the Grade rises when a second Agent's
+Run passes and not when the same Agent runs twice; a stale Run stops counting
+toward a Grade; a Claim that only ever passed is not Broken and one that never
+passed is not Broken either; the store never retracts a Broken Claim itself; a
+retraction must cite a failing Run, a contradicting Claim, or a withdrawal; a
+contradiction candidate is found for quantity Claims with shared names and
+disjoint tolerances, and a Merge brings two spellings into conflict; a declared
+Contradiction is a fact and a computed one is a candidate; a disputed Relevance
+leaves both counts; a deferred Hypothesis appears only when its Wake Condition
+tests true; Dossier size is flat across a 30 to 1000 Claim growth run.
+**Status**: Complete. 212 tests pass on Python 3.12 and on 3.9.
+
+## Stage 5: the skill
+
+**Goal**: a CLI an Agent can drive, and `SKILL.md` carrying entry,
+search-then-write, per-Claim commit, and no exit step. Compose `plain` for the
+prose Body and the Standalone Restatement.
+**Success Criteria**: an Agent given only a Dossier writes valid Claims for a
+whole session, including for probes that found nothing, and never batches writes
+to the end.
+**Tests**: every command prints JSON and a refusal exits non-zero with its
+reason; a write with no search is refused through the CLI; a deferral with no
+Wake Condition is refused by the API and by the schema independently; attesting
+an execution Proof is refused; opening a ledger that is not there is refused; a
+full walkthrough runs end to end.
+**Status**: Complete. 226 tests pass on Python 3.12 and on 3.9, plus a
+hand-driven walkthrough of the commands `SKILL.md` documents.
+
+Publishing is not done. Moving to `skills/research-ledger/` touches the root
+`README.md` and `.claude-plugin/plugin.json`, which are outside the directory
+this work was scoped to. The steps in `AGENTS.md` are the remaining work.
+
+## Stage 6: the acceptance story
+
+**Goal**: `tests/test_acceptance.py`, one research story told end to end. Three
+sessions, two Agents, one Hypothesis, and no conversation between them.
+**Success Criteria**: the design's promise holds under a session that ends
+without warning, and a cold Agent can continue work it never did from the store
+alone.
+**Tests**: a session killed with SIGKILL keeps every Claim it reported as
+committed; nothing half-written survives the kill, so every surviving Claim
+still has its Proof, its Relevance, and its Phrasing; a cold Agent reads the
+dead end and does not repeat it; a cold Agent traces support to a Run and an
+environment fingerprint without opening a transcript; a second Agent's
+corroboration raises the Grade from one agent and one kind to two and two; two
+Agents who never met disagree on the record and the counts say so; two
+quantities that cannot both be right surface as a candidate; a passing Run goes
+stale when its locator data drifts; a Claim that breaks is reported and never
+retracted by the store; an Agent retracts it and the Dossier moves on while the
+Claim stays readable; deferred work wakes when its condition tests true; entry
+stays bounded after all of it.
+**Status**: Complete. 238 tests pass on Python 3.12 and on 3.9. The kill tests
+ran ten times without flaking.
+
+### What Stage 6 taught
+
+**Only a locator Artifact can drift.** The first drift test lowered the copy
+limit but not the inline limit, so a small file went inline and the store held
+its bytes. Bytes the store holds cannot change, which is the point of holding
+them. Drift is a property of data the store only points at.
+
+**The kill test is the one that tests the premise.** Everything else asks
+whether a mechanism works. This asks whether the design's founding claim is
+true: the occupant does not choose when it leaves, and what it wrote is the
+whole result. It holds because every Claim commits with its Proof and its
+Relevance in one transaction, and the test asserts that for every surviving row
+rather than trusting the transaction.
+
+## The measurement that decides this
+
+From `EVALUATION.md`, unchanged and still the point. Run an objective cold, with
+no store, and record the cost to reach a specific new finding. Run it again
+against a populated store. Re-entry has to beat cold start by more than the
+write-back overhead paid to build the store. Set the threshold before running
+it.
+
+Second measurement, cheaper and probably more telling: how often a cold Agent
+re-runs a Proof the store already records as yielding nothing.
+
+## What Stage 1 taught
+
+**Eleven record types became twenty tables.** Every chain needs its own table to
+stay append-only: status, phrasings, and leases each hold their history, and a
+release, a retraction, and a purge are rows rather than flags on the row they
+answer. The ADRs count record types. The schema counts tables. Both are right.
+
+**A root row uses `parent_seq = 0`, never NULL.** SQLite treats NULLs as
+distinct inside a unique index, so two Agents creating the "first" status row
+would both succeed and the chain would fork on day one. This is the kind of
+thing that would have passed every single-process test.
+
+**Artifact bytes live in their own table.** ADR 0013 said purge removes bytes
+and nothing else. Making that literally true means the bytes cannot share a row
+with the Artifact's metadata, because removing them from that row would be an
+UPDATE. Two tables keep the rule checkable by grep, which is what the test does.
+
+**The whole schema is created at once**, including tables no stage has written
+to yet. The alternative was a migration per stage, which means building and
+testing migration machinery before there is any data to migrate.
+
+**BEGIN IMMEDIATE and the unique indexes do different jobs.** The transaction
+stops two processes writing at once. The index catches the Agent that read the
+chain tip before opening its transaction, which is the race that actually
+happens when work is asynchronous.
+
+## What Stage 2 taught
+
+**A doubled percent sign is right in one string and silently wrong in the next.**
+The token freshness query spelled a strftime format with `%%`, correct in a
+`%`-formatted string and meaningless in a plain one, so SQLite compared against
+a literal and every token passed as fresh. Both clock expressions are module
+constants now, and no query spells a format inline. Only the stale-token test
+caught this.
+
+**One public door.** Stage 1's `add_claim` was deleted rather than kept beside
+`record`. Two ways in, one of which skips validation, is how the rule stops
+being true six weeks later.
+
+**A purge has to refuse re-ingest.** Without that, anyone storing the same bytes
+again quietly undoes it, and the tombstone becomes a lie.
+
+**`rehash` on an inline Artifact compared a value with itself.** It passed,
+because bytes inside an append-only table cannot drift, so the check looked
+redundant while being written. Written honestly it costs one line, and the test
+now says what it means.
+
+**One decision was made by default, not in the session.** A Standalone
+Restatement is required when the Body is not prose, because an equation or a
+quantity cannot be read as a sentence. For prose the Body is the restatement.
+This was assumed during the grilling rather than asked, and it is recorded here
+rather than as an ADR because it is cheap to reverse.
+
+## What Stage 3 taught
+
+**`julianday` counts whole milliseconds.** A Run read in the millisecond it was
+written has an age of exactly 0.0, so a citation horizon of zero read as fresh
+forever under `>`. Citation staleness compares with `>=`, and a horizon of zero
+now means what its author meant: no shelf life.
+
+**The fingerprint describes where the ledger lives, not where the command ran.**
+A staleness check has to recompute the fingerprint later, and storing the
+command's working directory to do that would put a machine-specific path in
+every Run. The ledger sits with the project (ADR 0008), so its directory is the
+stable reference, and the repository commit it records is the project's.
+
+**A missing or purged input is an `error`, never a `fail`.** A failing Run reads
+as evidence against the Claim. A Proof that could not be tested at all is not
+evidence of anything, and conflating the two would quietly refute good Claims.
+
+**`supersessions` was missing.** The grilling settled two relations between
+Claims, and Stage 1 built a table for `contradictions` only. Derivation
+staleness needs supersession, so the table arrived here instead.
+
+## What Stage 4 taught
+
+**The read side wanted its own module.** `ledger/project.py` holds it as a mixin
+over `Ledger`. A write appends and arbitrates a race; a read stays bounded
+however large the store grows. Two rules, two files.
+
+**Broken is a fact about a Claim, not about one Proof.** The first version asked
+whether one Proof passed and later failed, which misses the ordinary case: an
+Agent adds a second Proof by another route and that one fails. The question is
+whether this Claim ever passed and later failed, whichever route was used.
+
+**A test wrote the same sentence twice under opposite directions.** Content
+addressing did exactly what it should: one Claim, two opposing Relevances, and
+the Dossier reported twelve disputed Claims and nothing supporting. The test was
+wrong and the store was right, which is the outcome worth having.
+
+**The growth test runs to 1000 Claims, not 5000.** Every write commits its own
+transaction with `synchronous=FULL`, so 5000 of them spend the test's budget on
+fsync. Durability is the point of this store, so the number moved rather than
+the pragma.
+
+## What Stage 5 taught
+
+**The Dossier was handing back raw JSON.** A quantity Claim's body is a mapping,
+so the entry view showed `{"tolerance":0.05,"unit":"s","value":4.1}` as the
+thing to read. The Standalone Restatement existed for exactly this and was going
+unused. A summary now reads as its restatement and keeps the stated body
+underneath. No unit test found this. Driving the CLI by hand did, in one line of
+output.
+
+**A refusal that prints nothing is worse than a crash.** A deferral without a
+Wake Condition hit the schema CHECK, which escaped the CLI as a traceback: exit
+code set, stdout empty, and an agent parsing JSON learns nothing. The store now
+refuses it in words, the schema still refuses it underneath, and two tests hold
+both ends. The CLI catches database errors rather than leaking them.
+
+**The rule is enforced twice on purpose.** One test asserts the API refuses a
+deferral without a Wake Condition, another asserts the schema refuses the same
+insert from a writer that goes around the API.
+
+## Deferred, not decided
+
+- A text export a human can diff in git. Nothing decided; the CLI covers Agents.
+- Postgres. ADR 0008 fixes when to revisit: Agents on separate machines.
+- Unit checking with a real library. ADR-free for now; Q30 keeps units as
+  strings until the mismatch flags prove noisy.

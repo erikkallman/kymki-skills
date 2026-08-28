@@ -1,0 +1,256 @@
+"""Stage 4: what an Agent reads on entering, and what bounds it."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from ledger.store import Ledger  # noqa: E402
+
+PASSING = [sys.executable, "-c", "print('ok')"]
+FAILING = [sys.executable, "-c", "raise SystemExit(1)"]
+
+
+class DossierCase(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.led = Ledger.create(Path(self.dir.name) / "ledger.db")
+        self.hid = self.led.add_hypothesis(
+            statement="solver A beats solver B on case C",
+            falsifier="solver B finishes case C in less wall time",
+            agent="agent-1",
+            session="s1",
+        )
+        self.token = self.led.search("start", agent="agent-1", session="s1")["token"]
+
+    def tearDown(self):
+        self.led.close()
+        self.dir.cleanup()
+
+    def claim(self, body, direction="supports", agent="agent-1", names=("solver-a",),
+              form="prose", restatement=None, proof=None, hypothesis=None):
+        proof = proof or {"kind": "execution",
+                          "body": {"command": PASSING, "expect": {"exit_code": 0}}}
+        token = self.token if agent == "agent-1" else self.led.search(
+            "start", agent=agent, session="s2")["token"]
+        return self.led.record(
+            form=form,
+            body=body,
+            falsifier="the opposite happens",
+            names=list(names),
+            proof=proof,
+            relevance={"hypothesis": hypothesis or self.hid, "direction": direction},
+            agent=agent,
+            session="s1",
+            token=token,
+            restatement=restatement,
+        )
+
+    def quantity(self, value, tolerance, names=("runtime",), agent="agent-1"):
+        return self.claim(
+            body={"value": value, "unit": "s", "tolerance": tolerance},
+            form="quantity",
+            names=names,
+            agent=agent,
+            restatement="Solver A finishes case C in %s s." % value,
+        )
+
+
+class Sections(DossierCase):
+    def test_the_dossier_names_its_hypothesis_and_status(self):
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["hypothesis"], self.hid)
+        self.assertEqual(view["subject"]["id"], self.hid)
+        self.assertEqual(view["declared_state"], "open")
+
+    def test_supporting_and_refuting_claims_are_separated(self):
+        self.claim("the residual falls below 1e-8", direction="supports")
+        self.claim("the memory use doubles", direction="refutes")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["supporting"]), 1)
+        self.assertEqual(len(view["refuting"]), 1)
+
+    def test_a_claim_with_no_run_is_listed_as_unproven(self):
+        self.claim("the residual falls below 1e-8")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["unproven"]), 1)
+
+    def test_a_claim_with_a_passing_run_leaves_the_unproven_list(self):
+        claim = self.claim("the residual falls below 1e-8")
+        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
+        self.assertEqual(self.led.dossier(self.hid)["unproven"], [])
+
+    def test_a_broken_claim_is_listed(self):
+        claim = self.claim("the residual falls below 1e-8")
+        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
+        self.led.add_proof(
+            claim, {"kind": "execution", "body": {"command": FAILING, "expect": {"exit_code": 0}}},
+            agent="agent-1", session="s1",
+        )
+        self.led.run(self.led.proofs_of(claim)[-1]["id"], agent="agent-1", session="s1")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["broken"]), 1)
+
+    def test_a_retracted_claim_leaves_the_supporting_list(self):
+        claim = self.claim("the residual falls below 1e-8")
+        self.led.retract(claim, "withdrawn", "I misread the log", "agent-1", "s1")
+        self.assertEqual(self.led.dossier(self.hid)["supporting"], [])
+
+    def test_a_stale_run_is_listed(self):
+        claim = self.claim(
+            "the paper reports 1e-8",
+            proof={"kind": "citation",
+                   "body": {"source": "https://example.org", "quote": "1e-8",
+                            "read_on": "2026-08-17"},
+                   "horizon_days": 0},
+        )
+        self.led.attest(self.led.proofs_of(claim)[0]["id"], "pass",
+                        agent="agent-1", session="s1", note="page 4")
+        self.assertEqual(len(self.led.dossier(self.hid)["stale"]), 1)
+
+    def test_a_disputed_relevance_is_listed_and_left_out_of_both_counts(self):
+        claim = self.claim("the residual falls below 1e-8", direction="supports")
+        self.led.add_relevance(claim, self.hid, "refutes", "agent-2", "s2")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["disputed"]), 1)
+        self.assertEqual(view["counts"]["supports"], 0)
+        self.assertEqual(view["counts"]["refutes"], 0)
+        self.assertEqual(view["counts"]["disputed"], 1)
+
+    def test_the_declared_status_is_flagged_when_it_disagrees(self):
+        self.claim("the memory use doubles", direction="refutes")
+        root = self.led.status(self.hid)["seq"]
+        self.led.declare_status(self.hid, "supported", root, "agent-1", "s1",
+                                reason="I believe it anyway")
+        view = self.led.dossier(self.hid)
+        self.assertTrue(view["declaration_disagrees"])
+
+    def test_a_quantity_claim_reads_as_its_restatement(self):
+        self.quantity(3.2, 0.1)
+        view = self.led.dossier(self.hid, agent="agent-2")
+        self.assertEqual(view["supporting"][0]["body"],
+                         "Solver A finishes case C in 3.2 s.")
+
+    def test_the_stated_body_is_still_there_underneath(self):
+        self.quantity(3.2, 0.1)
+        view = self.led.dossier(self.hid)
+        self.assertIn("tolerance", view["supporting"][0]["stated"])
+
+    def test_a_prose_claim_reads_as_itself(self):
+        self.claim("the residual falls below 1e-8")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["supporting"][0]["body"], "the residual falls below 1e-8")
+
+    def test_the_dossier_asks_for_one_readback(self):
+        self.claim("the residual falls below 1e-8")
+        view = self.led.dossier(self.hid, agent="agent-2")
+        self.assertIsNotNone(view["readback_due"])
+
+    def test_it_stops_asking_once_that_agent_has_read_it(self):
+        claim = self.claim("the residual falls below 1e-8")
+        self.led.readback(claim, True, agent="agent-2", session="s2")
+        view = self.led.dossier(self.hid, agent="agent-2")
+        self.assertIsNone(view["readback_due"])
+
+
+class Contradictions(DossierCase):
+    def test_a_declared_contradiction_is_a_fact(self):
+        first = self.claim("the residual falls below 1e-8")
+        second = self.claim("the residual stays above 1e-8")
+        self.led.declare_contradiction(first, second, "both cannot hold", "agent-1", "s1")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["contradictions"]["declared"]), 1)
+        self.assertEqual(view["contradictions"]["candidates"], [])
+
+    def test_disjoint_quantities_sharing_a_name_are_a_candidate(self):
+        self.quantity(3.2, 0.1)
+        self.quantity(9.0, 0.1)
+        view = self.led.dossier(self.hid)
+        self.assertEqual(len(view["contradictions"]["candidates"]), 1)
+
+    def test_overlapping_quantities_are_not(self):
+        self.quantity(3.2, 0.5)
+        self.quantity(3.4, 0.5)
+        self.assertEqual(self.led.dossier(self.hid)["contradictions"]["candidates"], [])
+
+    def test_quantities_about_different_things_are_not(self):
+        self.quantity(3.2, 0.1, names=("runtime",))
+        self.quantity(9.0, 0.1, names=("memory",))
+        self.assertEqual(self.led.dossier(self.hid)["contradictions"]["candidates"], [])
+
+    def test_a_merged_name_brings_two_quantities_into_conflict(self):
+        self.quantity(3.2, 0.1, names=("runtime",))
+        self.quantity(9.0, 0.1, names=("run-time",))
+        self.assertEqual(self.led.dossier(self.hid)["contradictions"]["candidates"], [])
+        self.led.merge("run-time", "runtime", "one measurement, two spellings",
+                       "agent-1", "s1")
+        self.assertEqual(len(self.led.dossier(self.hid)["contradictions"]["candidates"]), 1)
+
+    def test_two_claims_pulling_opposite_ways_are_not_a_contradiction(self):
+        self.claim("the residual falls below 1e-8", direction="supports")
+        self.claim("the memory use doubles", direction="refutes")
+        self.assertEqual(self.led.dossier(self.hid)["contradictions"]["candidates"], [])
+
+
+class WakeList(DossierCase):
+    def defer(self, check):
+        root = self.led.status(self.hid)["seq"]
+        self.led.declare_status(
+            self.hid, "deferred", root, "agent-1", "s1",
+            reason="waiting on the dataset",
+            wake_when="the dataset is published",
+            wake_check=check,
+        )
+
+    def test_a_deferred_hypothesis_wakes_when_its_check_passes(self):
+        self.defer("%s -c \"raise SystemExit(0)\"" % sys.executable)
+        self.assertEqual(len(self.led.wake_list()), 1)
+
+    def test_it_stays_asleep_while_the_check_fails(self):
+        self.defer("%s -c \"raise SystemExit(1)\"" % sys.executable)
+        self.assertEqual(self.led.wake_list(), [])
+
+    def test_an_open_hypothesis_is_not_on_the_list(self):
+        self.assertEqual(self.led.wake_list(), [])
+
+
+class Bounds(DossierCase):
+    def bulk(self, count, direction="supports", subject="residual"):
+        for index in range(count):
+            self.claim(
+                "the %s reading number %d holds on case C" % (subject, index),
+                direction=direction,
+            )
+
+    def test_every_section_respects_its_cap(self):
+        self.bulk(12)
+        self.bulk(12, direction="refutes", subject="memory")
+        view = self.led.dossier(self.hid, cap=5)
+        self.assertEqual(len(view["supporting"]), 5)
+        self.assertEqual(len(view["refuting"]), 5)
+        self.assertEqual(len(view["unproven"]), 5)
+
+    def test_the_counts_still_report_the_whole_store(self):
+        self.bulk(12)
+        view = self.led.dossier(self.hid, cap=5)
+        self.assertEqual(view["counts"]["supports"], 12)
+
+    def test_the_dossier_stays_the_same_size_as_the_store_grows(self):
+        self.bulk(30)
+        small = len(json.dumps(self.led.dossier(self.hid, cap=5), default=str))
+        started = time.time()
+        self.bulk(970)
+        large = len(json.dumps(self.led.dossier(self.hid, cap=5), default=str))
+        self.assertLess(large, small * 1.5)
+        self.assertLess(time.time() - started, 60)
+
+
+if __name__ == "__main__":
+    unittest.main()

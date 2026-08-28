@@ -1,0 +1,131 @@
+"""What the store refuses.
+
+Structure only. There is no wording rule here and there never will be: a word
+list guesses at what will confuse a future reader before any reader is confused.
+Wording is steered by the `plain` skill while writing and judged afterwards by
+Readbacks. See docs/adr/0011.
+"""
+
+from __future__ import annotations
+
+FORMS = ("prose", "quantity", "relation")
+PROOF_KINDS = ("execution", "derivation", "citation", "measurement")
+DIRECTIONS = ("supports", "refutes", "neutral")
+EXPECTATIONS = ("exit_code", "stdout_contains", "value")
+
+
+class Invalid(Exception):
+    """The record is missing something a later reader would need."""
+
+
+def fold(text) -> str:
+    return " ".join(str(text).lower().split()).rstrip(".")
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def check_claim(form, body, falsifier, names, restatement=None) -> None:
+    if form not in FORMS:
+        raise Invalid("form %r is not one of %s" % (form, ", ".join(FORMS)))
+
+    if not names:
+        raise Invalid("a claim needs at least one canonical name")
+    for name in names:
+        if not _text(name):
+            raise Invalid("a canonical name cannot be blank")
+
+    if not _text(falsifier):
+        raise Invalid("a claim needs a falsifier: what would make it false")
+
+    if form == "prose":
+        if not _text(body):
+            raise Invalid("a prose body cannot be empty")
+        if fold(body) == fold(falsifier):
+            raise Invalid("the falsifier repeats the body, so nothing could break it")
+        return
+
+    if not _text(restatement):
+        raise Invalid("a %s claim needs a restatement a reader can follow" % form)
+    if not isinstance(body, dict):
+        raise Invalid("a %s body must be a mapping, not %s" % (form, type(body).__name__))
+
+    if form == "quantity":
+        if not _number(body.get("value")):
+            raise Invalid("a quantity needs a numeric value")
+        if not _text(body.get("unit")):
+            raise Invalid("a quantity needs a unit")
+        tolerance = body.get("tolerance")
+        if not _number(tolerance):
+            raise Invalid("a quantity needs a tolerance, which is its falsifier")
+        if tolerance < 0:
+            raise Invalid("a tolerance cannot be negative")
+        return
+
+    if not _text(body.get("expression")):
+        raise Invalid("a relation needs an expression")
+    symbols = body.get("symbols")
+    if not symbols:
+        raise Invalid("a relation needs its symbols declared as canonical names")
+    for symbol in symbols:
+        if not _text(symbol):
+            raise Invalid("a relation symbol cannot be blank")
+
+
+def check_proof(kind, body, horizon_days) -> None:
+    if kind not in PROOF_KINDS:
+        raise Invalid("proof kind %r is not one of %s" % (kind, ", ".join(PROOF_KINDS)))
+    if not isinstance(body, dict):
+        raise Invalid("a proof body must be a mapping, not %s" % type(body).__name__)
+
+    if kind == "execution":
+        command = body.get("command")
+        if not command:
+            raise Invalid("an execution proof needs a command")
+        if not isinstance(command, (list, tuple, str)):
+            raise Invalid("a command must be a string or a list of arguments")
+        expect = body.get("expect")
+        if not isinstance(expect, dict) or not expect:
+            raise Invalid("an execution proof needs an expect block")
+        if not [key for key in expect if key in EXPECTATIONS]:
+            raise Invalid(
+                "an expect block needs one of %s" % ", ".join(EXPECTATIONS)
+            )
+        if "value" in expect and not _number(expect.get("tolerance")):
+            raise Invalid("an expected value needs a tolerance")
+        return
+
+    if kind == "citation":
+        if not _text(body.get("source")):
+            raise Invalid("a citation needs a source")
+        if not _text(body.get("quote")):
+            raise Invalid("a citation needs the quote it rests on")
+        if not _text(body.get("read_on")):
+            raise Invalid("a citation needs the date it was read")
+        if horizon_days is None:
+            raise Invalid("a citation needs a horizon in days, or it never goes stale")
+        if not _number(horizon_days) or horizon_days < 0:
+            raise Invalid("a horizon in days cannot be negative")
+        return
+
+    if kind == "derivation":
+        if not body.get("premises"):
+            raise Invalid("a derivation needs its premises as claim ids")
+        if not _text(body.get("steps")):
+            raise Invalid("a derivation needs its steps")
+        return
+
+    if not _text(body.get("procedure")):
+        raise Invalid("a measurement needs the procedure that produced it")
+    if not _text(body.get("observed_at")):
+        raise Invalid("a measurement needs the time it was observed_at")
+
+
+def check_relevance(direction) -> None:
+    if direction not in DIRECTIONS:
+        raise Invalid("direction %r is not one of %s" % (direction, ", ".join(DIRECTIONS)))

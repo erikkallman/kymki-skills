@@ -1,0 +1,9 @@
+# The interpreter is the only thing there is to pin: the ledger imports nothing
+# outside the standard library, and that is a property to protect rather than a
+# stage it will grow out of. An agent has to be able to run this wherever it
+# lands, and a store that needs an environment first is a store nobody opens.
+name: research-ledger
+channels:
+  - defaults
+dependencies:
+  - python=3.12
