@@ -64,9 +64,7 @@ Orwell's rules on word choice and keeps the ten that survive the overlap. It
 carries no scripts. It stays loaded for a session and covers a one-line reply as
 readily as a report.
 
-It sits under a structure skill. A `write2` skill decides what a message leads
-with; `plain` decides the words inside it. Inside a document that `beacon`
-governs, `beacon` wins, because a linter checks its limits.
+This skills has relatively untested interactions with write2 and [beacon](./skills/beacon/SKILL.md).
 
 ### beacon — experimental
 

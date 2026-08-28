@@ -1,0 +1,19 @@
+{
+  "name": "kymki-skills",
+  "skills": [
+    "./skills/beacon",
+    "./skills/map-repo",
+    "./skills/metaline",
+    "./skills/plain",
+    "./skills/rust-implementation/check-rust-code",
+    "./skills/rust-implementation/check-scientific-code",
+    "./skills/rust-implementation/check-task-fit",
+    "./skills/rust-implementation/implement-rust-slice",
+    "./skills/rust-implementation/implement-rust-task",
+    "./skills/rust-implementation/plan-rust-task",
+    "./skills/rust-implementation/verify-rust-task",
+    "./skills/write2/alter-write2",
+    "./skills/write2/write2chatgptclient",
+    "./skills/write2/write2generaltech"
+  ]
+}
