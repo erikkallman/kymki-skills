@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "skill": "beacon",
+  "notes": "Rule intents are paraphrased in local wording. ASD-STE100 is one source among others; no specification or dictionary text is reproduced.",
+  "gate": {
+    "min_words": 120,
+    "min_spans": 4
+  },
+  "max_nesting_depth": 2,
+  "document_rules": [
+    "nesting-depth",
+    "mode-mismatch",
+    "term-variant"
+  ],
+  "declaration": {
+    "comment_prefix": "MODE:",
+    "template": "<!-- MODE: {mode} -->"
+  },
+  "rules": {
+    "sentence-length": {
+      "class": "steerable",
+      "approximate": false,
+      "instruction": "Keep the sentence within the word limit for its mode.",
+      "steer": "keep sentences short"
+    },
+    "paragraph-length": {
+      "class": "post-hoc",
+      "approximate": false,
+      "instruction": "Split a paragraph that runs past the sentence limit for its mode."
+    },
+    "one-instruction": {
+      "class": "post-hoc",
+      "approximate": true,
+      "instruction": "Give one action per sentence. Split coordinated commands."
+    },
+    "noun-cluster": {
+      "class": "post-hoc",
+      "approximate": true,
+      "instruction": "Break a run of stacked nouns with a preposition or a relative clause."
+    },
+    "passive-voice": {
+      "class": "steerable",
+      "approximate": true,
+      "instruction": "Name the actor and use an active verb.",
+      "steer": "active voice, name the actor"
+    },
+    "ing-form": {
+      "class": "steerable",
+      "approximate": true,
+      "instruction": "Replace the -ing form with a finite verb or an approved technical name.",
+      "steer": "no -ing forms"
+    },
+    "verb-form": {
+      "class": "steerable",
+      "approximate": true,
+      "instruction": "Use a simple tense. Avoid stacked auxiliaries and hedging modals.",
+      "steer": "simple tense, no hedging modals"
+    },
+    "warning-order": {
+      "class": "steerable",
+      "approximate": false,
+      "instruction": "Put the command first, then the condition that qualifies it.",
+      "steer": "command first, condition second"
+    },
+    "filler": {
+      "class": "post-hoc",
+      "approximate": false,
+      "instruction": "Delete the phrase. It carries no information for the reader."
+    },
+    "list-parallel": {
+      "class": "post-hoc",
+      "approximate": true,
+      "instruction": "Give every item in the list the same grammatical form."
+    },
+    "nesting-depth": {
+      "class": "post-hoc",
+      "approximate": false,
+      "instruction": "Flatten the structure. Deep nesting loses the reader and the writer."
+    },
+    "mode-mismatch": {
+      "class": "post-hoc",
+      "approximate": false,
+      "instruction": "Correct the declaration or the structure so the two agree."
+    },
+    "term-variant": {
+      "class": "post-hoc",
+      "approximate": false,
+      "instruction": "Use the term the project's vocabulary register approves for this concept."
+    }
+  },
+  "modes": {
+    "procedural": {
+      "sentence-length": {
+        "max_words": 20
+      },
+      "one-instruction": {},
+      "noun-cluster": {
+        "max_run": 3
+      },
+      "passive-voice": {},
+      "ing-form": {},
+      "verb-form": {},
+      "filler": {}
+    },
+    "descriptive": {
+      "sentence-length": {
+        "max_words": 25
+      },
+      "paragraph-length": {
+        "max_sentences": 6
+      },
+      "noun-cluster": {
+        "max_run": 3
+      },
+      "ing-form": {},
+      "verb-form": {},
+      "filler": {}
+    },
+    "warning": {
+      "sentence-length": {
+        "max_words": 20
+      },
+      "one-instruction": {},
+      "noun-cluster": {
+        "max_run": 3
+      },
+      "passive-voice": {},
+      "ing-form": {},
+      "warning-order": {},
+      "verb-form": {},
+      "filler": {}
+    },
+    "list-item": {
+      "sentence-length": {
+        "max_words": 20
+      },
+      "one-instruction": {
+        "imperative_only": true
+      },
+      "noun-cluster": {
+        "max_run": 3
+      },
+      "passive-voice": {
+        "imperative_only": true
+      },
+      "ing-form": {
+        "imperative_only": true
+      },
+      "verb-form": {
+        "imperative_only": true
+      },
+      "list-parallel": {},
+      "filler": {}
+    }
+  },
+  "filler_phrases": [
+    "as a matter of fact",
+    "at this point in time",
+    "due to the fact that",
+    "in the event that",
+    "it should be noted that",
+    "please note that",
+    "prior to",
+    "subsequent to",
+    "with regard to",
+    "with the exception of"
+  ],
+  "modal_verbs": [
+    "shall",
+    "should",
+    "may",
+    "might",
+    "must",
+    "ought",
+    "would",
+    "could"
+  ],
+  "ing_exempt": [
+    "anything",
+    "bearing",
+    "casing",
+    "coating",
+    "during",
+    "engineering",
+    "everything",
+    "heading",
+    "housing",
+    "logging",
+    "nothing",
+    "setting",
+    "signing",
+    "something",
+    "spring",
+    "string",
+    "thing",
+    "tooling",
+    "training",
+    "warning",
+    "wiring"
+  ],
+  "warning_markers": [
+    "warning",
+    "caution",
+    "danger",
+    "notice",
+    "important"
+  ]
+}

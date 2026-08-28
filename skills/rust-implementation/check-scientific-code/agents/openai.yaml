@@ -1,0 +1,4 @@
+interface:
+  display_name: "Check Scientific Code"
+  short_description: "Review an assigned scientific proposal attempt"
+  default_prompt: "Use $check-scientific-code to complete the assigned Scientific Check Attempt from its prepared workspace."

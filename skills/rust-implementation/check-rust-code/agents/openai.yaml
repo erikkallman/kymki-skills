@@ -1,0 +1,4 @@
+interface:
+  display_name: "Check Rust Code"
+  short_description: "Review an assigned Rust proposal attempt"
+  default_prompt: "Use $check-rust-code to complete the assigned Rust Quality Check Attempt from its prepared workspace."

@@ -1,0 +1,77 @@
+{
+  "skill_name": "map-repo",
+  "notes": "Written before the skill body. Each eval fixes one behaviour the skill must show. Assertions are checked against the emitted REPO_MAP.md and the transcript.",
+  "evals": [
+    {
+      "id": 0,
+      "name": "derives-map-from-tests",
+      "prompt": "Map this repo so I don't have to re-explain it to Claude every session.",
+      "expected_output": "A REPO_MAP.md whose module claims each cite a test that proves them, plus a recorded test command and commit SHA.",
+      "files": [],
+      "assertions": [
+        "The run executes the repo's own test command before writing any claim.",
+        "Every module entry names at least one test file or test id as its evidence.",
+        "The map records the commit SHA it was derived from.",
+        "The map records the exact test command, copy-pasteable.",
+        "No module is described only by its directory name or its imports."
+      ]
+    },
+    {
+      "id": 1,
+      "name": "answers-blast-radius",
+      "prompt": "I want to change the return type of the config loader. Use the repo map to tell me what breaks and which tests catch it.",
+      "expected_output": "A dependent set derived from reverse edges, each edge tagged with how it was obtained, plus the tests that cover those dependents and an explicit list of dependents no test covers.",
+      "files": [],
+      "assertions": [
+        "The answer lists dependents, not dependencies.",
+        "Each edge carries its provenance tier (build query, manifest, import scan, or grep).",
+        "The answer names the tests that would fail.",
+        "The answer names dependents that no test covers, and calls that the risk.",
+        "The answer does not claim completeness when the edges came from a grep."
+      ]
+    },
+    {
+      "id": 2,
+      "name": "degrades-honestly-without-tests",
+      "prompt": "Build a repo map for this project.",
+      "expected_output": "On a repo with no runnable test suite, the map is still produced but every claim sits under an unverified heading, and the skill says plainly that the map is unproven.",
+      "files": [],
+      "assertions": [
+        "The run states that it could not run tests, and why.",
+        "The map does not present structural guesses as verified facts.",
+        "The Unverified section is non-empty and lists what would verify each claim.",
+        "The skill does not invent a test command that does not exist.",
+        "The skill still delivers a usable map rather than refusing."
+      ]
+    },
+    {
+      "id": 3,
+      "name": "updates-stale-map",
+      "prompt": "The repo map is out of date, the code moved on. Fix it.",
+      "expected_output": "The skill re-runs the evidence commands recorded in the existing map, keeps the claims that still hold, and rewrites only the ones that drifted.",
+      "files": ["REPO_MAP.md"],
+      "assertions": [
+        "The run re-executes the evidence commands from the existing map rather than starting over.",
+        "Claims that still verify keep their original wording.",
+        "Drifted claims are corrected and the drift is reported to the user.",
+        "The recorded commit SHA is updated.",
+        "Hand-written notes in the existing map survive the update."
+      ]
+    },
+    {
+      "id": 4,
+      "name": "wires-the-map-into-context",
+      "prompt": "Map this repo so I don't have to re-explain it to Claude every session.",
+      "expected_output": "Alongside REPO_MAP.md, a short pointer added to the repo's CLAUDE.md or AGENTS.md telling an agent to read the map and how to check it for drift.",
+      "files": [],
+      "assertions": [
+        "A pointer is added to CLAUDE.md, or to AGENTS.md when the repo already uses that file.",
+        "The pointer names what the map answers, not just that it exists.",
+        "The pointer includes the verify command as the escape hatch for a wrong claim.",
+        "The map itself is not copied into CLAUDE.md.",
+        "The pointer stays under about ten lines.",
+        "The skill does not propose a second skill to make the map get read."
+      ]
+    }
+  ]
+}

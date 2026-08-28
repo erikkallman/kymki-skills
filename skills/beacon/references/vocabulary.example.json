@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "project": "relay",
+  "terms": [
+    {
+      "term": "signing key",
+      "instead_of": ["signature key", "key for signing", "signer key"]
+    },
+    {
+      "term": "vault",
+      "instead_of": ["secret store", "credential store"]
+    },
+    {
+      "term": "rotation window",
+      "instead_of": ["rotation period", "rotation slot"]
+    }
+  ]
+}

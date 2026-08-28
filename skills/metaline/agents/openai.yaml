@@ -1,0 +1,4 @@
+interface:
+  display_name: "Metaline"
+  short_description: "Write line-anchored sidecar notes for source code"
+  default_prompt: "Use $metaline to add focused sidecar notes to the relevant source lines in this repository."

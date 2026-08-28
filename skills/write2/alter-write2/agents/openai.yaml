@@ -1,0 +1,4 @@
+interface:
+  display_name: "Alter write2 Vocabulary"
+  short_description: "Change wording rules across write2 skills"
+  default_prompt: "Use $alter-write2 to remove a word or phrase from one or more write2 skill vocabularies."

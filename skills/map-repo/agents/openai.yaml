@@ -1,0 +1,4 @@
+interface:
+  display_name: "Map repo"
+  short_description: "Derive a testable repo map from the test suite"
+  default_prompt: "Use $map-repo to build a repo map for this codebase, so I can see what depends on what and what breaks when I change something."

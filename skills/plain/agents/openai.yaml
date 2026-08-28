@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plain"
+  short_description: "Write short, active, plain sentences"
+  default_prompt: "Use $plain for every message in this session and keep its rules on until I say to stop."

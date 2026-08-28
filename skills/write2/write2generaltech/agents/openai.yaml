@@ -1,0 +1,4 @@
+interface:
+  display_name: "Write General Technical Docs"
+  short_description: "Write clear, accurate technical documentation"
+  default_prompt: "Use $write2generaltech to create clear, maintainable technical documentation."

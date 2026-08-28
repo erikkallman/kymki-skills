@@ -1,0 +1,4 @@
+interface:
+  display_name: "Implement Rust Task"
+  short_description: "Coordinate a verified Rust task end to end"
+  default_prompt: "Use $implement-rust-task to coordinate this approved Rust task through preflight, isolated implementation, independent checks, and final verification."

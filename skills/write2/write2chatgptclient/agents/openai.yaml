@@ -1,0 +1,4 @@
+interface:
+  display_name: "Write to ChatGPT Client"
+  short_description: "Write clear, concise client messages"
+  default_prompt: "Use $write2chatgptclient to answer the user clearly in the chat client."

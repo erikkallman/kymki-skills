@@ -1,0 +1,72 @@
+# Architecture decision index
+
+These short records preserve the decisions made while designing the
+Implementation Skills. Their numbers record decision order, not importance.
+
+## Workflow and outcomes
+
+- [0001: Start implementation from an approved task](0001-start-from-an-approved-task.md)
+- [0002: Use one writer for the main working directory](0002-use-one-writer-rule.md)
+- [0003: Schedule vertical behavior slices](0003-schedule-vertical-behavior-slices.md)
+- [0004: Separate skills, guides, and the coordination tool](0004-separate-skills-guides-and-coordination-tool.md)
+- [0005: Build the coordination tool in Rust](0005-build-the-coordination-tool-in-rust.md)
+- [0006: Use one coordination database per repository](0006-use-one-coordination-database-per-repository.md)
+- [0007: Support agents on one machine first](0007-support-one-machine-first.md)
+- [0008: Restore interrupted changes before continuing](0008-recover-interrupted-file-changes.md)
+- [0009: Limit the guarantee to participating agents](0009-limit-the-coordination-guarantee.md)
+- [0010: Pause for consequential work plans](0010-pause-for-consequential-work-plans.md)
+- [0011: Run independent checks before applying a change](0011-run-independent-change-checks.md)
+- [0012: Use pass, review, and fail check results](0012-use-pass-review-and-fail-results.md)
+- [0013: Limit automatic repair to two attempts](0013-limit-automatic-repair-attempts.md)
+
+## Rust, testing, and scientific code
+
+- [0014: Support Rust projects only in version one](0014-support-rust-projects-only.md)
+- [0015: Let project rules tailor shared rules](0015-let-project-rules-tailor-shared-rules.md)
+- [0016: Require failing and passing test records](0016-require-failing-and-passing-test-records.md)
+- [0017: Require runnable failing tests](0017-require-runnable-failing-tests.md)
+- [0018: Require warning-clean Rust checks](0018-require-warning-clean-rust-checks.md)
+- [0019: Require approval for unsafe Rust](0019-require-approval-for-unsafe-rust.md)
+- [0020: Keep calculations pure and effects at the boundary](0020-prefer-a-functional-core.md)
+- [0021: Use explicit Rust errors](0021-use-explicit-rust-errors.md)
+- [0022: Enforce important invariants simply](0022-enforce-important-invariants-simply.md)
+- [0023: Use concrete numeric types first](0023-use-concrete-numeric-types-first.md)
+- [0024: Make floating-point comparisons explicit](0024-make-floating-point-comparisons-explicit.md)
+- [0025: Match scientific claims to their evidence](0025-match-scientific-claims-to-evidence.md)
+- [0026: Use independent test references](0026-use-independent-test-references.md)
+- [0027: Test rejection with a clear invalid example](0027-test-rejection-with-a-clear-invalid-example.md)
+- [0028: Make required random tests reproducible](0028-make-required-random-tests-reproducible.md)
+- [0029: Measure before adding performance complexity](0029-measure-before-adding-performance-complexity.md)
+- [0030: Add Rust dependencies deliberately](0030-add-rust-dependencies-deliberately.md)
+- [0031: Tailor NASA guidance to scientific Rust](0031-tailor-nasa-guidance-to-scientific-rust.md)
+- [0032: Test behavior at stable boundaries](0032-test-behavior-at-stable-boundaries.md)
+- [0033: Use a layered Rust validation sequence](0033-use-a-layered-rust-validation-sequence.md)
+- [0034: Use official Rust style baselines](0034-use-official-rust-style-baselines.md)
+- [0035: Suggest commits without using Git](0035-suggest-commits-without-using-git.md)
+- [0036: Keep Rust interfaces small](0036-keep-rust-interfaces-small.md)
+
+## Skills and coordination architecture
+
+- [0037: Use seven focused skills in version one](0037-use-seven-focused-skills-in-version-one.md)
+- [0038: Create Worker Copies without Git](0038-create-worker-copies-without-git.md)
+- [0039: Refuse automatic text merges](0039-refuse-automatic-text-merges.md)
+- [0040: Verify each change before keeping it](0040-verify-each-change-before-keeping-it.md)
+- [0041: Combine an OS lock with SQLite recovery](0041-combine-an-os-lock-with-sqlite-recovery.md)
+- [0042: Keep runtime state with the repository](0042-keep-runtime-state-with-the-repository.md)
+- [0043: Enforce command boundaries by agent purpose](0043-enforce-command-boundaries-by-agent-purpose.md)
+- [0044: Check the same proposal independently](0044-check-the-same-proposal-independently.md)
+- [0045: Let review take priority over fail](0045-let-review-take-priority-over-fail.md)
+- [0046: Resolve review with continue, revise, or stop](0046-resolve-review-with-continue-revise-or-stop.md)
+- [0047: Store file contents only while active](0047-store-file-contents-only-while-active.md)
+- [0048: Use versioned JSON between skills and tool](0048-use-versioned-json-between-skills-and-tool.md)
+- [0049: Let readability decide expression style](0049-let-readability-decide-expression-style.md)
+- [0050: Keep ownership obvious](0050-keep-ownership-obvious.md)
+- [0051: Document how to interpret scientific APIs](0051-document-how-to-interpret-scientific-apis.md)
+- [0052: Organize Rust by domain capability](0052-organize-rust-by-domain-capability.md)
+- [0053: Keep the suite portable and self-contained](0053-keep-the-suite-portable-and-self-contained.md)
+- [0054: Keep generated files within task scope](0054-keep-generated-files-within-task-scope.md)
+- [0055: Use tool-owned Proposal Snapshots and checker workspaces](0055-use-tool-owned-proposal-snapshots-and-checker-workspaces.md)
+- [0056: Separate Check Assignments from Check Attempts](0056-separate-check-assignments-from-check-attempts.md)
+- [0057: Bind passing evidence to Worker Snapshots](0057-bind-passing-evidence-to-worker-snapshots.md)
+- [0058: Version storage, output, and hashes independently](0058-version-storage-output-and-hashes-independently.md)
+- [0059: Use operating-system randomness for path ownership](0059-use-operating-system-randomness-for-path-ownership.md)

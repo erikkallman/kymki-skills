@@ -1,0 +1,4 @@
+interface:
+  display_name: "Beacon"
+  short_description: "Constrain sentence form in technical documentation"
+  default_prompt: "Use $beacon to draft this documentation under its mode constraints, then lint and repair it."

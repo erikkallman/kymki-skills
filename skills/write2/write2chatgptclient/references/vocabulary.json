@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "skill": "write2chatgptclient",
+  "blocked_literals": [
+    "durable",
+    "prose"
+  ],
+  "blocked_patterns": [
+    {
+      "id": "contrastive-category",
+      "instruction": "State the intended category directly. Omit rejected-category framing.",
+      "regexes": [
+        ",\\s*not\\s+",
+        "\\b(?:is|are|was|were)\\s+(?:a|an|the)\\s+[^.!?\\n]{1,64},?\\s+not\\s+(?:a|an|the)\\s+",
+        "\\binstead\\s+of\\b",
+        "\\bnot\\b[^.!?\\n]{0,80}\\bbut\\b",
+        "\\brather\\s+than\\b"
+      ]
+    }
+  ]
+}

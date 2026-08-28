@@ -1,0 +1,4 @@
+interface:
+  display_name: "Check Task Fit"
+  short_description: "Check proposal scope against its approved task"
+  default_prompt: "Use $check-task-fit to complete the assigned task-fit Check Attempt from its prepared workspace."

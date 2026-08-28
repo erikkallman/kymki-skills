@@ -1,0 +1,4 @@
+interface:
+  display_name: "Implement Rust Slice"
+  short_description: "Implement one Rust slice on an exact snapshot"
+  default_prompt: "Use $implement-rust-slice to implement this assigned Work Slice and submit exact-snapshot passing and package evidence."

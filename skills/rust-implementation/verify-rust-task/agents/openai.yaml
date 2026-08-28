@@ -1,0 +1,4 @@
+interface:
+  display_name: "Verify Rust Task"
+  short_description: "Run the cached final Rust verification gate"
+  default_prompt: "Use $verify-rust-task to run the Coordinator-owned final verification gate for this completed Rust Run."

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plan Rust Task"
+  short_description: "Plan supported Rust work slices and evidence"
+  default_prompt: "Use $plan-rust-task to split this approved Rust task into supported, independently testable Work Slices."
