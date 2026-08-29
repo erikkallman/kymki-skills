@@ -13,7 +13,18 @@ and refuses to take your word for those.
 One session, one answer, nothing to hand over: write the answer. This costs a
 search and a write per claim, and it earns that back only when someone returns.
 
-## Enter by reading the dossier
+## Enter by seeing what is there
+
+```bash
+python3 -m ledger --db research.db list
+```
+
+Every hypothesis, its state, and how many claims bear on it each way. Start
+here, because the dossier needs an id and this is where you learn one. It also
+shows the settled ones, which nothing else does: a question already refuted is
+the one you most want to not ask again.
+
+Then read the dossier of whichever you are picking up:
 
 ```bash
 python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" dossier <hypothesis>
@@ -24,11 +35,19 @@ five thousand. Read it before you plan anything. It tells you what is supported,
 what is refuted, what is broken, what has gone stale, what nobody has proved
 yet, and where two agents disagree.
 
-Then check what has woken up:
+Then check what is waiting:
 
 ```bash
 python3 -m ledger --db research.db wake
+python3 -m ledger --db research.db wake --run
 ```
+
+The first shows each deferred hypothesis with the command that would wake it
+and who wrote that command. The second runs them and returns only the woken.
+
+Running is asked for and never assumed. A wake check is a shell command held as
+data, and this store is built for several agents writing to one file, so the
+command you would run is a string somebody else wrote. Look before you run it.
 
 ## Order the questions before you check any of them
 
@@ -89,6 +108,18 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
   --body '{"command": ["pytest", "-q", "test_solver.py"], "expect": {"exit_code": 0}}'
 ```
 
+A claim needs nine things, and nine things on one shell line is one typo from a
+refusal that discards all nine. Write them to a file instead:
+
+```bash
+python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
+  record --from claim.json
+```
+
+Same field names as the flags, with `names` and `proof_body` as their natural
+JSON. A key it does not recognise is refused rather than dropped, so a typo in
+a field name cannot quietly cost you the field.
+
 Two proofs of one claim by different routes are corroboration, and the store
 counts them. Two claims saying one thing are a mess nothing can count.
 
@@ -138,6 +169,16 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
 Never claim a number you read with your eyes. Write the extraction as a command
 and let the store compare it against your stated value and tolerance. That
 friction is why the number still means something in six months.
+
+## A candidate with no falsifier is not a claim, and is still worth keeping
+
+An exploratory session mostly produces things too vague to falsify. The store
+will not take them, and it is right not to.
+
+Do not let them evaporate. Write the dropped candidates as one claim, with a
+derivation proof saying what each was missing. "These five framings have no
+falsifier I could write, for these reasons" is a finding, and it stops the next
+session regenerating all five.
 
 ## Record what did not work
 
@@ -195,9 +236,10 @@ to know which command you ran in order to read the answer.
 | `proof` | `proof` id |
 | `run` | `run` row |
 | `attest` | `run` row |
-| `grade` | `claim` id, `grade`, `names`, `body`, `stated` |
+| `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
 | `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, and the lists |
-| `wake` | `wake` list |
+| `list` | `hypotheses` list, `total` |
+| `wake` | `wake` list, `ran_checks` |
 | `readback` | `readback` seq |
 | `retract` | `retraction` seq |
 | `artifact` | `artifact` digest, `state` |

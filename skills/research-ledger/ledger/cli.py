@@ -76,20 +76,66 @@ def command_search(led, args):
     return led.search(args.query, names=args.name or (), **who(args))
 
 
+#: What `record --from` reads. Same fields as the flags, one place to look.
+RECORD_FIELDS = (
+    "form", "body", "falsifier", "names", "hypothesis", "direction",
+    "proof_kind", "proof_body", "restatement", "horizon_days", "token",
+)
+
+
+def _record_fields(args) -> dict:
+    """The claim to write, from a file or from the flags.
+
+    A claim needs nine things and a shell line carrying nine things is one
+    typo from a refusal that discards all nine. An agent writes a file more
+    reliably than it writes a long command, and the skill asks for a claim
+    every time one is made, so the friction was working against the
+    instruction.
+    """
+    if args.source is None:
+        fields = {name: getattr(args, name, None) for name in RECORD_FIELDS}
+        fields["names"] = args.name
+        fields["body"] = args.body if args.form == "prose" else json.loads(args.body)
+        fields["proof_body"] = json.loads(args.proof_body)
+        return fields
+
+    with open(args.source) as handle:
+        given = json.load(handle)
+    unknown = sorted(set(given) - set(RECORD_FIELDS))
+    if unknown:
+        raise Invalid(
+            "%s holds fields this command does not know: %s"
+            % (args.source, ", ".join(unknown))
+        )
+    missing = [
+        name for name in ("form", "body", "falsifier", "names", "hypothesis",
+                          "direction", "proof_kind", "proof_body", "token")
+        if not given.get(name)
+    ]
+    if missing:
+        raise Invalid(
+            "%s is missing %s" % (args.source, ", ".join(missing))
+        )
+    fields = {name: given.get(name) for name in RECORD_FIELDS}
+    if isinstance(fields["names"], str):
+        fields["names"] = [fields["names"]]
+    return fields
+
+
 def command_record(led, args):
-    body = args.body if args.form == "prose" else json.loads(args.body)
-    proof = {"kind": args.proof_kind, "body": json.loads(args.proof_body)}
-    if args.horizon_days is not None:
-        proof["horizon_days"] = args.horizon_days
+    fields = _record_fields(args)
+    proof = {"kind": fields["proof_kind"], "body": fields["proof_body"]}
+    if fields.get("horizon_days") is not None:
+        proof["horizon_days"] = fields["horizon_days"]
     claim = led.record(
-        form=args.form,
-        body=body,
-        falsifier=args.falsifier,
-        names=args.name,
+        form=fields["form"],
+        body=fields["body"],
+        falsifier=fields["falsifier"],
+        names=fields["names"],
         proof=proof,
-        relevance={"hypothesis": args.hypothesis, "direction": args.direction},
-        token=args.token,
-        restatement=args.restatement,
+        relevance={"hypothesis": fields["hypothesis"], "direction": fields["direction"]},
+        token=fields["token"],
+        restatement=fields.get("restatement"),
         **who(args)
     )
     return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
@@ -117,7 +163,16 @@ def command_dossier(led, args):
 
 
 def command_wake(led, args):
-    return {"wake": led.wake_list(cap=args.cap)}
+    # `run` executes shell commands that other agents wrote into the store, so
+    # it is asked for rather than assumed.
+    return {
+        "wake": led.wake_list(cap=args.cap, run=args.run_checks),
+        "ran_checks": args.run_checks,
+    }
+
+
+def command_list(led, args):
+    return led.hypothesis_list(cap=args.cap)
 
 
 def command_readback(led, args):
@@ -193,19 +248,20 @@ def build_parser() -> argparse.ArgumentParser:
     search.set_defaults(run=command_search)
 
     record = sub.add_parser("record")
-    record.add_argument("--form", required=True, choices=("prose", "quantity", "relation"))
-    record.add_argument("--body", required=True)
-    record.add_argument("--falsifier", required=True)
-    record.add_argument("--name", action="append", required=True)
+    record.add_argument("--from", dest="source",
+                        help="a JSON file holding the whole claim, instead of the flags")
+    record.add_argument("--form", choices=("prose", "quantity", "relation"))
+    record.add_argument("--body")
+    record.add_argument("--falsifier")
+    record.add_argument("--name", action="append")
     record.add_argument("--restatement")
-    record.add_argument("--hypothesis", required=True)
-    record.add_argument("--direction", required=True,
-                        choices=("supports", "refutes", "neutral"))
-    record.add_argument("--proof-kind", dest="proof_kind", required=True,
+    record.add_argument("--hypothesis")
+    record.add_argument("--direction", choices=("supports", "refutes", "neutral"))
+    record.add_argument("--proof-kind", dest="proof_kind",
                         choices=("execution", "derivation", "citation", "measurement"))
-    record.add_argument("--proof-body", dest="proof_body", required=True)
+    record.add_argument("--proof-body", dest="proof_body")
     record.add_argument("--horizon-days", dest="horizon_days", type=int)
-    record.add_argument("--token", required=True)
+    record.add_argument("--token")
     record.set_defaults(run=command_record)
 
     proof = sub.add_parser("proof")
@@ -234,7 +290,14 @@ def build_parser() -> argparse.ArgumentParser:
     dossier.add_argument("--cap", type=int, default=5)
     dossier.set_defaults(run=command_dossier)
 
+    listing = sub.add_parser("list")
+    listing.add_argument("--cap", type=int, default=50)
+    listing.set_defaults(run=command_list)
+
     wake = sub.add_parser("wake")
+    # dest is not `run`: the dispatcher keeps each command's function there.
+    wake.add_argument("--run", dest="run_checks", action="store_true",
+                      help="execute each wake check; without it they are only shown")
     wake.add_argument("--cap", type=int, default=5)
     wake.set_defaults(run=command_wake)
 

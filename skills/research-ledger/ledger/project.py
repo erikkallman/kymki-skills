@@ -99,7 +99,22 @@ class Projections:
             "stated": self.current_phrasing(claim),
             "names": self.names_of(claim),
             "grade": self.grade(claim),
+            # An execution proof nobody has run establishes nothing, so a claim
+            # carrying only those grades at zero. That is right and it reads
+            # exactly like failure. This says which it is, and what to do.
+            "unrun_proofs": self.unrun_proofs(claim),
         }
+
+    def unrun_proofs(self, claim: str) -> list:
+        """Execution proofs on this claim that have never been run."""
+        return [
+            row["id"]
+            for row in self._conn.execute(
+                "SELECT id FROM proofs WHERE claim_id = ? AND kind = 'execution' "
+                "AND id NOT IN (SELECT proof_id FROM runs) ORDER BY id",
+                (claim,),
+            )
+        ]
 
     def unusable_claims(self):
         """Claims an Agent met and could not act on. The wording signal."""
@@ -314,23 +329,74 @@ class Projections:
 
     # -- across the store --------------------------------------------------
 
-    def wake_list(self, cap: int = 5):
-        """Deferred Hypotheses whose Wake Condition now tests true."""
+    def hypothesis_list(self, cap: int = 50) -> dict:
+        """Every hypothesis, with its state and how much bears on it.
+
+        The dossier is the documented way in, and it needs an id. Before this
+        existed, a returning agent had no way to learn one: `wake` shows only
+        deferred hypotheses whose check now passes, and `queue` shows only the
+        unsettled. So a session could not find what had already been refuted,
+        and would ask it again. That is the failure this store is for.
+        """
+        rows = self._conn.execute(
+            "SELECT h.id AS id, h.statement AS statement, h.created_at AS created_at, "
+            "       s.status AS state "
+            "FROM hypotheses h "
+            "JOIN hypothesis_status s ON s.seq = ("
+            "  SELECT seq FROM hypothesis_status WHERE hypothesis_id = h.id"
+            "  ORDER BY seq DESC LIMIT 1) "
+            "ORDER BY h.created_at, h.id LIMIT ?",
+            (cap,),
+        ).fetchall()
+
+        out = []
+        for row in rows:
+            counts = self._conn.execute(
+                "SELECT direction, COUNT(*) AS n FROM relevances "
+                "WHERE hypothesis_id = ? GROUP BY direction",
+                (row["id"],),
+            ).fetchall()
+            bearing = {c["direction"]: c["n"] for c in counts}
+            out.append(
+                {
+                    "hypothesis": row["id"],
+                    "statement": row["statement"],
+                    "state": row["state"],
+                    "supports": bearing.get("supports", 0),
+                    "refutes": bearing.get("refutes", 0),
+                    "neutral": bearing.get("neutral", 0),
+                }
+            )
+        return {"hypotheses": out, "total": len(out)}
+
+    def wake_list(self, cap: int = 5, run: bool = False):
+        """Deferred Hypotheses and their Wake Checks.
+
+        A Wake Check is a shell command held as data. Running one is running a
+        string another agent wrote, and this store is built for several agents
+        writing to one file, so running them is not the default. Without `run`
+        this reports what would be executed and by whom. With it, the checks
+        run and only the woken are returned.
+        """
         awake = []
         for row in self._conn.execute(
             "SELECT s.* FROM hypothesis_status s WHERE s.status = 'deferred' "
             "AND s.seq = (SELECT MAX(seq) FROM hypothesis_status "
             "WHERE hypothesis_id = s.hypothesis_id) ORDER BY s.seq"
         ):
+            entry = {
+                "hypothesis": row["hypothesis_id"],
+                "wake_when": row["wake_when"],
+                "deferred_because": row["reason"],
+                "wake_check": row["wake_check"],
+                "deferred_by": row["declared_by"],
+            }
+            if not run:
+                awake.append(entry)
+                continue
             result = execute(row["wake_check"], cwd=self._path.parent, timeout=WAKE_TIMEOUT)
             if result["exit_code"] == 0:
-                awake.append(
-                    {
-                        "hypothesis": row["hypothesis_id"],
-                        "wake_when": row["wake_when"],
-                        "deferred_because": row["reason"],
-                    }
-                )
+                awake.append(entry)
             if len(awake) == cap:
                 break
         return awake

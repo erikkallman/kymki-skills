@@ -211,14 +211,24 @@ class WakeList(DossierCase):
 
     def test_a_deferred_hypothesis_wakes_when_its_check_passes(self):
         self.defer("%s -c \"raise SystemExit(0)\"" % sys.executable)
-        self.assertEqual(len(self.led.wake_list()), 1)
+        self.assertEqual(len(self.led.wake_list(run=True)), 1)
 
     def test_it_stays_asleep_while_the_check_fails(self):
         self.defer("%s -c \"raise SystemExit(1)\"" % sys.executable)
-        self.assertEqual(self.led.wake_list(), [])
+        self.assertEqual(self.led.wake_list(run=True), [])
 
     def test_an_open_hypothesis_is_not_on_the_list(self):
-        self.assertEqual(self.led.wake_list(), [])
+        self.assertEqual(self.led.wake_list(run=True), [])
+
+    def test_without_run_the_check_is_shown_and_not_executed(self):
+        # The check would exit non-zero, so running it would hide this row.
+        # It is listed anyway, with the command and who wrote it, because a
+        # wake check is a string another agent put in the store.
+        self.defer("%s -c \"raise SystemExit(1)\"" % sys.executable)
+        shown = self.led.wake_list()
+        self.assertEqual(len(shown), 1)
+        self.assertIn("SystemExit(1)", shown[0]["wake_check"])
+        self.assertEqual(shown[0]["deferred_by"], "agent-1")
 
 
 class Bounds(DossierCase):

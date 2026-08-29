@@ -1,0 +1,220 @@
+"""Finding your way in, writing without pain, and not running strangers' code.
+
+Three problems found by using the store for a real session.
+
+A returning agent could not learn a hypothesis id. `dossier` needs one, `wake`
+shows only deferred hypotheses whose check passes, and nothing listed the rest.
+So a session could not see what had already been refuted, and would ask it
+again.
+
+`record` took nine required flags. One typo refused all nine and you retyped
+them. The skill asks for a claim every time you make one, and that friction was
+working against its own instruction.
+
+`wake` executed the shell command of every deferred hypothesis, automatically.
+The store is built for several agents writing to one file, so those strings are
+written by somebody else.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from ledger.store import Ledger  # noqa: E402
+
+
+class EntryCase(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        self.db = self.root / "ledger.db"
+        self.cli("init")
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def cli(self, *args, expect: int = 0):
+        finished = subprocess.run(
+            [sys.executable, "-m", "ledger", "--db", str(self.db),
+             "--agent", "agent-1", "--session", "s1"] + [str(p) for p in args],
+            cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(
+            finished.returncode, expect,
+            "%s\n%s" % (finished.stdout.decode(), finished.stderr.decode()),
+        )
+        return json.loads(finished.stdout.decode())
+
+    def hypothesis(self, statement="solver A beats solver B on case C"):
+        return self.cli("hypothesis", "--statement", statement,
+                        "--falsifier", "solver B finishes first")["hypothesis"]
+
+
+class Listing(EntryCase):
+    def test_a_cold_agent_can_find_every_hypothesis(self):
+        first = self.hypothesis("the first question")
+        second = self.hypothesis("the second question")
+
+        listed = self.cli("list")
+        self.assertEqual(listed["total"], 2)
+        self.assertEqual(
+            {row["hypothesis"] for row in listed["hypotheses"]}, {first, second}
+        )
+
+    def test_a_settled_hypothesis_is_still_listed(self):
+        # This is the point. `queue` shows only the unsettled, so without this
+        # a later session cannot see what was refuted and asks it again.
+        hid = self.hypothesis("this one gets refuted")
+        seq = self.cli("status", hid)["status"]["seq"]
+        self.cli("status", hid, "--set", "refuted", "--parent", seq,
+                 "--reason", "the search found a counterexample")
+
+        rows = self.cli("list")["hypotheses"]
+        self.assertEqual([row["state"] for row in rows], ["refuted"])
+
+    def test_the_listing_says_how_much_bears_on_each(self):
+        hid = self.hypothesis()
+        token = self.cli("search", "the residual falls below 1e-8")["token"]
+        self.cli(
+            "record", "--form", "prose",
+            "--body", "the residual falls below 1e-8 by iteration 200",
+            "--falsifier", "the residual is above 1e-8 at iteration 200",
+            "--name", "solver-a", "--hypothesis", hid, "--direction", "supports",
+            "--proof-kind", "citation",
+            "--proof-body", json.dumps(
+                {"source": "a paper", "quote": "a line", "read_on": "2026-08-29"}),
+            "--horizon-days", "90",
+            "--token", token,
+        )
+        row = self.cli("list")["hypotheses"][0]
+        self.assertEqual(row["supports"], 1)
+        self.assertEqual(row["refutes"], 0)
+
+
+class RecordFromFile(EntryCase):
+    def claim_file(self, token, **overrides):
+        fields = {
+            "form": "prose",
+            "body": "the residual falls below 1e-8 by iteration 200",
+            "falsifier": "the residual is above 1e-8 at iteration 200",
+            "names": ["solver-a"],
+            "hypothesis": self.hid,
+            "direction": "supports",
+            "proof_kind": "citation",
+            "proof_body": {"source": "a paper", "quote": "a line",
+                           "read_on": "2026-08-29"},
+            "horizon_days": 90,
+            "token": token,
+        }
+        fields.update(overrides)
+        path = self.root / "claim.json"
+        path.write_text(json.dumps(fields))
+        return path
+
+    def setUp(self):
+        super().setUp()
+        self.hid = self.hypothesis()
+
+    def test_a_claim_can_be_written_from_a_file(self):
+        token = self.cli("search", "the residual falls below 1e-8")["token"]
+        written = self.cli("record", "--from", str(self.claim_file(token)))
+        self.assertTrue(written["claim"].startswith("c_"))
+        self.assertEqual(len(written["proofs"]), 1)
+
+    def test_a_file_missing_a_field_is_refused_by_name(self):
+        token = self.cli("search", "the residual falls below 1e-8")["token"]
+        path = self.claim_file(token)
+        fields = json.loads(path.read_text())
+        del fields["falsifier"]
+        path.write_text(json.dumps(fields))
+
+        refused = self.cli("record", "--from", str(path), expect=2)
+        self.assertIn("falsifier", refused["error"])
+
+    def test_a_field_the_command_does_not_know_is_refused(self):
+        # A typo in a key would otherwise be dropped in silence, and the claim
+        # would be written without the thing you meant to say.
+        token = self.cli("search", "the residual falls below 1e-8")["token"]
+        path = self.claim_file(token, falisfier="typed the key wrong")
+        refused = self.cli("record", "--from", str(path), expect=2)
+        self.assertIn("falisfier", refused["error"])
+
+
+class WakeExecution(EntryCase):
+    def defer(self, check):
+        hid = self.hypothesis("this one waits")
+        seq = self.cli("status", hid)["status"]["seq"]
+        self.cli("status", hid, "--set", "deferred", "--parent", seq,
+                 "--reason", "waiting", "--wake-when", "the file appears",
+                 "--wake-check", check)
+        return hid
+
+    def test_wake_does_not_run_the_check_unless_asked(self):
+        stamp = self.root / "it-ran"
+        self.defer("touch %s" % stamp)
+
+        shown = self.cli("wake")
+        self.assertFalse(shown["ran_checks"])
+        self.assertFalse(stamp.exists(), "wake executed a check nobody asked it to run")
+        self.assertEqual(len(shown["wake"]), 1)
+
+    def test_wake_shows_the_command_and_who_wrote_it(self):
+        self.defer("test -f /nowhere")
+        entry = self.cli("wake")["wake"][0]
+        self.assertEqual(entry["wake_check"], "test -f /nowhere")
+        self.assertEqual(entry["deferred_by"], "agent-1")
+
+    def test_wake_run_executes_and_filters(self):
+        stamp = self.root / "it-ran"
+        self.defer("touch %s" % stamp)
+
+        woken = self.cli("wake", "--run")
+        self.assertTrue(woken["ran_checks"])
+        self.assertTrue(stamp.exists())
+        self.assertEqual(len(woken["wake"]), 1)
+
+    def test_wake_run_hides_the_ones_still_asleep(self):
+        self.defer("test -f /nowhere")
+        self.assertEqual(self.cli("wake", "--run")["wake"], [])
+
+
+class UnrunProofs(EntryCase):
+    def test_a_grade_of_zero_says_whether_a_proof_is_merely_unrun(self):
+        # An execution proof nobody ran establishes nothing, so the grade is
+        # zero. That reads exactly like failure. This is the difference.
+        hid = self.hypothesis()
+        token = self.cli("search", "the residual falls below 1e-8")["token"]
+        written = self.cli(
+            "record", "--form", "prose",
+            "--body", "the residual falls below 1e-8 by iteration 200",
+            "--falsifier", "the residual is above 1e-8 at iteration 200",
+            "--name", "solver-a", "--hypothesis", hid, "--direction", "supports",
+            "--proof-kind", "execution",
+            "--proof-body", json.dumps(
+                {"command": [sys.executable, "-c", "print('ok')"],
+                 "expect": {"exit_code": 0}}),
+            "--token", token,
+        )
+        claim = written["claim"]
+
+        before = self.cli("grade", claim)
+        self.assertEqual(before["grade"]["kinds"], 0)
+        self.assertEqual(len(before["unrun_proofs"]), 1)
+
+        self.cli("run", before["unrun_proofs"][0])
+
+        after = self.cli("grade", claim)
+        self.assertEqual(after["grade"]["strongest"], "execution")
+        self.assertEqual(after["unrun_proofs"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

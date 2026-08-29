@@ -275,9 +275,16 @@ class Story(unittest.TestCase):
             wake_when="the March dataset lands",
             wake_check="test -f %s" % marker,
         )
-        self.assertEqual(self.led.wake_list(), [])
+        # Without `run` the check is shown, not executed, so the deferred
+        # hypothesis is listed whether or not its condition holds. Running a
+        # command another agent wrote into the store is asked for, not assumed.
+        shown = self.led.wake_list()
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(shown[0]["wake_check"], "test -f %s" % marker)
+
+        self.assertEqual(self.led.wake_list(run=True), [])
         marker.write_text("iteration,seconds\n200,4.11\n")
-        awake = self.led.wake_list()
+        awake = self.led.wake_list(run=True)
         self.assertEqual(len(awake), 1)
         self.assertEqual(awake[0]["hypothesis"], self.hypothesis)
 
