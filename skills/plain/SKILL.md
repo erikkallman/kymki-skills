@@ -30,6 +30,8 @@ one-line reply and a long report alike. Drop them only when the user says to.
    failing`.
 10. Put the command first and the condition second. "Stop the server before you
     edit the config."
+11. It is always better to over-explain using simple and clear language instead
+    of underexplaning with difficult and unclear language
 
 ## What stays exact
 
