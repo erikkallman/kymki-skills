@@ -12,6 +12,18 @@ import json
 
 from ledger.runner import execute
 
+
+def readable(form, restatement, phrasing):
+    """What a reader with no memory of the session sees.
+
+    A quantity's body is a mapping and a relation's is an expression, so
+    neither reads as a sentence. The Standalone Restatement is the sentence.
+    One rule, used by the Dossier and by search, so the two cannot drift.
+    """
+    if form == "prose" or not restatement:
+        return phrasing
+    return restatement
+
 #: Ordered weakest to strongest. A grade names the strongest kind that holds a
 #: fresh passing Run.
 KIND_STRENGTH = ("measurement", "citation", "derivation", "execution")
@@ -32,19 +44,13 @@ class Projections:
         return row["body"] if row else ""
 
     def reads_as(self, claim: str) -> str:
-        """What a reader with no memory of the session sees.
-
-        A quantity's body is a mapping and a relation's is an expression, so
-        neither reads as a sentence. That is what the Standalone Restatement is
-        for, and a Dossier that showed raw JSON would waste it.
-        """
         row = self._conn.execute(
             "SELECT form, restatement FROM claims WHERE id = ?", (claim,)
         ).fetchone()
         phrasing = self.current_phrasing(claim)
-        if row is None or row["form"] == "prose" or not row["restatement"]:
+        if row is None:
             return phrasing
-        return row["restatement"]
+        return readable(row["form"], row["restatement"], phrasing)
 
     def names_of(self, claim: str):
         return [

@@ -144,6 +144,13 @@ class Clock(LedgerCase):
         self.assertNotIn("now=", source)
 
 
+class Durability(LedgerCase):
+    def test_the_connection_pins_synchronous(self):
+        """Measured at 0.24 ms per commit. Stating it stops a later accident."""
+        mode = self.led.connection.execute("PRAGMA synchronous").fetchone()[0]
+        self.assertEqual(mode, 2)
+
+
 class StatusChain(LedgerCase):
     def test_a_new_hypothesis_is_open(self):
         hid = self.hypothesis()

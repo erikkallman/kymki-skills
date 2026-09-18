@@ -100,6 +100,60 @@ class OneOperation(RecordCase):
             self.record(relevance={"hypothesis": self.hid, "direction": "sort of"})
 
 
+class SearchReadsWhatAPersonWould(RecordCase):
+    """A quantity Claim's body is JSON. Its restatement is the sentence.
+
+    Searching only the body meant the duplicate gate was blind to exactly the
+    Claims most likely to duplicate: two measurements of one thing, written
+    minutes apart.
+    """
+
+    def quantity(self, value=4.1, agent="agent-1"):
+        body = {"value": value, "unit": "s", "tolerance": 0.05}
+        return self.record(
+            body=body,
+            form="quantity",
+            restatement="Solver A finishes case C in %s seconds." % value,
+            falsifier="the last row of run7.csv falls outside the tolerance",
+            agent=agent,
+            token=self.led.search("seed", agent=agent, session="s1")["token"],
+        )
+
+    def test_a_quantity_claim_is_found_by_its_restatement(self):
+        self.quantity()
+        found = self.led.search("solver A finishes case C", agent="agent-1", session="s1")
+        self.assertEqual(len(found["candidates"]), 1)
+
+    def test_the_second_measurement_finds_the_first(self):
+        self.quantity(value=4.1)
+        found = self.led.search(
+            "how long solver A takes on case C", agent="agent-2", session="s2"
+        )
+        self.assertEqual(len(found["candidates"]), 1)
+
+    def test_a_quantity_claim_is_still_found_by_its_raw_body(self):
+        self.quantity()
+        found = self.led.search("unit tolerance value", agent="agent-1", session="s1")
+        self.assertEqual(len(found["candidates"]), 1)
+
+    def test_a_candidate_reads_as_a_sentence(self):
+        self.quantity()
+        found = self.led.search("solver A finishes case C", agent="agent-1", session="s1")
+        self.assertEqual(
+            found["candidates"][0]["body"], "Solver A finishes case C in 4.1 seconds."
+        )
+
+    def test_prose_claims_still_match_as_before(self):
+        self.record()
+        found = self.led.search("residual below 1e-8", agent="agent-1", session="s1")
+        self.assertEqual(len(found["candidates"]), 1)
+
+    def test_an_unrelated_query_still_finds_nothing(self):
+        self.quantity()
+        found = self.led.search("entirely different subject", agent="agent-1", session="s1")
+        self.assertEqual(found["candidates"], [])
+
+
 class SearchBeforeWrite(RecordCase):
     def test_a_write_without_a_token_is_refused(self):
         with self.assertRaises(StaleToken):

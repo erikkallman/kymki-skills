@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import shutil
 import sqlite3
@@ -22,11 +23,20 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ledger.environment import fingerprint as environment_fingerprint
-from ledger.project import Projections
+from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
 from ledger.validate import Invalid, check_claim, check_proof, check_relevance, fold
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
+
+#: Search splits on anything that is not a letter, a digit, a dot or a hyphen,
+#: so `{"unit":"s"}` yields `unit` and `s` rather than one glued token, and
+#: `1e-8` survives whole.
+SEARCH_SPLIT = re.compile(r"[^a-z0-9.\-]+")
+
+
+def search_words(text):
+    return {word for word in SEARCH_SPLIT.split(str(text).lower()) if word}
 
 SCHEMA_VERSION = 2
 
@@ -508,6 +518,10 @@ class Ledger(Projections):
         connection = sqlite3.connect(str(path), isolation_level=None, timeout=30.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
+        # Stated, not inherited. A commit costs 0.24 ms here and NORMAL saves
+        # none of it, because macOS fsync does not flush the drive cache. See
+        # RESULT.md. Anyone who changes this should have that number in hand.
+        connection.execute("PRAGMA synchronous=FULL")
         connection.execute("PRAGMA busy_timeout=15000")
         connection.execute("PRAGMA foreign_keys=ON")
         return connection
@@ -727,15 +741,20 @@ class Ledger(Projections):
         one assertion's Proofs across two rows. The token this returns is what
         `record` demands.
         """
-        wanted = set(fold(query).split())
+        wanted = search_words(query)
         named = set(names)
         candidates = []
         for row in self._conn.execute(
-            "SELECT c.id AS id, p.body AS body FROM claims c "
+            "SELECT c.id AS id, c.form AS form, c.restatement AS restatement, "
+            "p.body AS body FROM claims c "
             "JOIN phrasings p ON p.claim_id = c.id "
             "WHERE p.seq = (SELECT MAX(seq) FROM phrasings WHERE claim_id = c.id)"
         ):
-            shared_words = len(wanted & set(fold(row["body"]).split()))
+            # Both, because a quantity is findable by its sentence and by the
+            # names inside its JSON, and a searcher knows only one of them.
+            shared_words = len(
+                wanted & (search_words(row["body"]) | search_words(row["restatement"] or ""))
+            )
             shared_names = len(
                 named
                 & {
@@ -749,7 +768,8 @@ class Ledger(Projections):
                 candidates.append(
                     {
                         "claim": row["id"],
-                        "body": row["body"],
+                        "body": readable(row["form"], row["restatement"], row["body"]),
+                        "stated": row["body"],
                         "shared_words": shared_words,
                         "shared_names": shared_names,
                     }

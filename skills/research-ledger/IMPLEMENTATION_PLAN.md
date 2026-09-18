@@ -307,3 +307,100 @@ insert from a writer that goes around the API.
 - Postgres. ADR 0008 fixes when to revisit: Agents on separate machines.
 - Unit checking with a real library. ADR-free for now; Q30 keeps units as
   strings until the mismatch flags prove noisy.
+
+# Round two: what the experiment and a month of use turned up
+
+`RESULT.md` holds the experiment. The store lost: warm took 32 steps against
+cold's 17, spent 17 of them on bookkeeping, and saved two steps of research.
+Stages 7 to 11 answer that, plus the defects still open from it.
+
+## Stage 7: two small fixes
+
+**Goal**: search reads the restatement, and `_connect` pins
+`PRAGMA synchronous`.
+**Success Criteria**: a quantity Claim is findable by the sentence a person
+would type, and the durability setting is stated rather than inherited.
+**Tests**: a search for words from a quantity Claim's restatement returns it; a
+second measurement finds the first; a search still matches on the raw body; a
+candidate reads as a sentence; prose Claims match as before; an unrelated query
+still finds nothing; a new connection reports `synchronous = 2`.
+**Status**: Complete. 275 tests pass.
+
+The raw body was unsearchable too. `fold` splits on whitespace, so
+`{"unit":"s","value":4.1}` was one glued token that matched nothing. Search now
+splits on anything that is not a letter, a digit, a dot or a hyphen, which keeps
+`1e-8` whole and frees the words inside JSON.
+
+The pragma test passed before the change, because SQLite already defaults to
+`FULL`. It proves nothing today and it locks the behaviour against a later
+accident, which is why it stays.
+
+## Stage 8: pin the code a Proof runs
+
+**Goal**: a Run records the hash of every script its command names, and goes
+Stale when one of them changes.
+**Success Criteria**: editing a script after a Run makes that Run Stale, whether
+or not anyone registered the script as an Artifact.
+**Tests**: a Run over a script is fresh; editing the script makes it stale and
+the reason names the file; editing a file the command does not name leaves it
+fresh; a command naming no file still fingerprints; an interpreter found only
+through PATH is not hashed.
+**Status**: Not Started
+
+### Why the obvious fix was wrong
+
+The experiment reported that inline Artifacts are never rehashed, and I wrote
+that down as the fix. It is not the fix, and the reason matters.
+
+An inline Artifact's bytes sit in `artifact_bytes` under a write-once trigger.
+They cannot drift. `rehash` on an inline Artifact is true by construction, so
+calling it from `run_state` would cost a query and prove nothing.
+
+The hole is one step over. The store holds a **copy**, the command runs the
+**original**, and nothing compares them. Registering the script as an Artifact
+does not help, because the Artifact is the copy. A script nobody registered is
+pinned by nothing at all.
+
+So `inputs` pins data and nothing pins code. Stage 8 hashes the files the
+command actually names, at run time, and again when a reader asks whether the
+verdict still holds.
+
+Known limit: this hashes the files in the command, not what those files import.
+A script whose imports moved still reads fresh.
+
+## Stage 9: one call per proved Claim
+
+**Goal**: `observe` runs a command and records the Claim about it in one call.
+**Success Criteria**: a proved Claim costs one process instead of two.
+**Tests**: `observe` writes claim, proof and run together; a failing command
+still records the Claim and its failing Run; a refused Claim runs no command; the
+verdict still comes from the store and `observe` takes no verdict argument.
+**Status**: Not Started
+
+## Stage 10: many Claims in one process
+
+**Goal**: `record --from` accepts a list of Claims and writes them in one
+process.
+**Success Criteria**: the fixed cost of starting python is paid once for a
+batch, not once per Claim.
+**Tests**: a list writes every Claim; one bad Claim in a list refuses the whole
+list and writes nothing; a single Claim object still works unchanged.
+**Status**: Not Started
+
+### Why not an MCP server
+
+The grilling rejected one, reasoning that an Agent already has a shell so a
+server buys a process and a protocol and no capability. The experiment then
+measured 217 ms per Claim, all of it python starting up, and that reasoning is
+now contradicted by data.
+
+Batching is the boring half of the fix and needs no new process to supervise. If
+it leaves the cost too high, the ADR to write says the earlier decision was made
+without data, and here is the data.
+
+## Stage 11: measure it
+
+**Goal**: measure the cost of a proved Claim before and after, and record both.
+**Success Criteria**: an honest number to set against the experiment's 217 ms.
+**Tests**: a repeatable script in `bench/`, run enough times to report a spread.
+**Status**: Not Started
