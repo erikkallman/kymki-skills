@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import platform
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -50,7 +51,42 @@ def _tool_version(command) -> str:
     return text.splitlines()[0] if text else "missing"
 
 
-def fingerprint(inputs=(), tools=(), cwd=None):
+def hash_file(path) -> str:
+    digest = hashlib.sha256()
+    with open(str(path), "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return "sha256:%s" % digest.hexdigest()
+
+
+def code_in(command, cwd=None) -> dict:
+    """Hash every file a command names, after the first.
+
+    `inputs` pins the data a Proof reads. Nothing pinned the code it runs, so an
+    Agent could register a script, edit it, and watch every Proof over it keep
+    passing. Registering the script as an Artifact does not close that: the
+    Artifact is a copy the store holds and the command runs the original.
+
+    The first element is skipped. It is the interpreter or the program, `tools`
+    already records its version, and hashing the binary would go stale on every
+    upgrade.
+
+    Known limit: this pins the files named on the command line, not what those
+    files import. A script whose imports moved still reads fresh.
+    """
+    if isinstance(command, str):
+        command = shlex.split(command)
+    found = {}
+    for part in list(command)[1:]:
+        path = Path(str(part))
+        if not path.is_absolute() and cwd is not None:
+            path = Path(cwd) / path
+        if path.is_file():
+            found[str(path)] = hash_file(path)
+    return found
+
+
+def fingerprint(inputs=(), tools=(), cwd=None, code=None):
     """Return the record and its hash.
 
     Inputs are sorted, so two Runs over the same Artifacts fingerprint alike
@@ -63,6 +99,8 @@ def fingerprint(inputs=(), tools=(), cwd=None):
     }
     if inputs:
         record["inputs"] = sorted(inputs)
+    if code:
+        record["code"] = dict(sorted(code.items()))
     if tools:
         record["tools"] = {
             (tool if isinstance(tool, str) else " ".join(str(part) for part in tool)):

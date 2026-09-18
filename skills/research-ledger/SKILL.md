@@ -156,6 +156,12 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" run p_9
 The store records the exit code, the output, the input hashes, and a fingerprint
 of the machine. A run that could not start is an error, not a failure.
 
+It also hashes every file your command names, and the run goes stale when one of
+them changes. So edit a script and the proofs over it stop counting, rather than
+passing over code nobody has read. Registering the script as an artifact does
+not do this: the artifact is a copy the store keeps, and the command runs the
+original. It pins the files you name, not what they import.
+
 ## Expensive work makes an Artifact, not a Proof
 
 A four-hour benchmark is how data came to exist. Record the data, then write

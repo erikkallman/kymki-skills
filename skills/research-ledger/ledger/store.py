@@ -22,6 +22,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+from ledger.environment import code_in, hash_file
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
@@ -417,14 +418,6 @@ def proof_id(claim: str, kind: str, body) -> str:
         body = json.loads(body)
     payload = json.dumps(body, sort_keys=True, separators=(",", ":"))
     return _digest("p", "%s\n%s\n%s" % (claim, kind, payload))
-
-
-def _hash_file(path) -> str:
-    digest = hashlib.sha256()
-    with open(str(path), "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return "sha256:%s" % digest.hexdigest()
 
 
 def _as_text(form: str, body) -> str:
@@ -1099,9 +1092,9 @@ class Ledger(Projections):
     def run_row(self, seq: int):
         return self._conn.execute("SELECT * FROM runs WHERE seq = ?", (seq,)).fetchone()
 
-    def fingerprint(self, inputs=(), tools=(), cwd=None):
+    def fingerprint(self, inputs=(), tools=(), cwd=None, code=None):
         """Overridable so a test can move the environment without moving a machine."""
-        return environment_fingerprint(inputs=inputs, tools=tools, cwd=cwd)
+        return environment_fingerprint(inputs=inputs, tools=tools, cwd=cwd, code=code)
 
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
             require_lease: bool = True):
@@ -1132,7 +1125,10 @@ class Ledger(Projections):
             lease = self.take_lease("proof:%s" % proof_id, agent, session, seconds=timeout + 60)
         try:
             record, digest = self.fingerprint(
-                inputs=inputs, tools=body.get("tools", ()), cwd=self._path.parent
+                inputs=inputs,
+                tools=body.get("tools", ()),
+                cwd=self._path.parent,
+                code=code_in(body["command"], cwd=work_dir),
             )
             unusable = [
                 name for name in inputs
@@ -1251,10 +1247,23 @@ class Ledger(Projections):
                     return answer("stale", "input %s is %s" % (name, state))
                 if state == "locator" and not self.rehash(name):
                     return answer("stale", "input %s drifted from its hash" % name)
+
+            # The code the Proof ran, checked before the general fingerprint so
+            # the reason names the file rather than saying the environment moved.
+            was = json.loads(run["environment"] or "{}").get("code", {})
+            now = {}
+            for path, seen in was.items():
+                if not Path(path).is_file():
+                    return answer("stale", "%s is gone since this run" % path)
+                now[path] = hash_file(path)
+                if now[path] != seen:
+                    return answer("stale", "%s changed since this run" % path)
+
             _, current = self.fingerprint(
                 inputs=json.loads(run["inputs"] or "[]"),
                 tools=body.get("tools", ()),
                 cwd=self._path.parent,
+                code=now,
             )
             if current != run["environment_digest"]:
                 return answer("stale", "the environment moved since this run")
@@ -1328,7 +1337,7 @@ class Ledger(Projections):
         if not path.is_absolute():
             path = path.absolute()
         size = path.stat().st_size
-        digest = _hash_file(path)
+        digest = hash_file(path)
         self._refuse_if_purged(digest)
 
         data = None
@@ -1450,7 +1459,7 @@ class Ledger(Projections):
         )
         if not target.exists():
             return False
-        return _hash_file(target) == digest
+        return hash_file(target) == digest
 
     def purge(self, digest: str, reason: str, agent: str) -> None:
         """Drop an Artifact's bytes and keep everything else. See docs/adr/0013."""

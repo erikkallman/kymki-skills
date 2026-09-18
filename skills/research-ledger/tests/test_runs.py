@@ -183,7 +183,7 @@ class Staleness(RunCase):
     def test_an_executed_run_goes_stale_when_the_environment_moves(self):
         proof = self.record(self.execution([sys.executable, "-c", "print('ok')"]))
         run = self.led.run(proof, agent="agent-1", session="s1")
-        self.led.fingerprint = lambda inputs=(), tools=(), cwd=None: ({}, "sha256:moved")
+        self.led.fingerprint = lambda inputs=(), tools=(), cwd=None, code=None: ({}, "sha256:moved")
         state = self.led.run_state(run["seq"])
         self.assertEqual(state["state"], "stale")
         self.assertIn("environment", state["reason"])
@@ -278,6 +278,81 @@ class Staleness(RunCase):
         state = self.led.run_state(seq)
         self.assertEqual(state["state"], "aged")
         self.assertIsNotNone(state["age_days"])
+
+
+class PinnedCode(RunCase):
+    """`inputs` pins data. Nothing pinned the code until now.
+
+    Registering the script as an Artifact does not help: the Artifact is a copy
+    the store holds, and the command runs the original. Nothing compared them.
+    """
+
+    def script(self, text="print('ok')", name="probe.py"):
+        path = Path(self.dir.name) / name
+        path.write_text(text)
+        return path
+
+    def proof_over(self, path):
+        return self.record(self.execution([sys.executable, str(path)]))
+
+    def test_a_run_over_a_script_is_fresh(self):
+        proof = self.proof_over(self.script())
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+
+    def test_the_run_records_the_hash_it_saw(self):
+        path = self.script()
+        run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
+        code = json.loads(run["environment"])["code"]
+        self.assertIn(str(path), code)
+        self.assertTrue(code[str(path)].startswith("sha256:"))
+
+    def test_editing_the_script_makes_the_run_stale(self):
+        path = self.script()
+        run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
+        path.write_text("print('something else entirely')")
+        state = self.led.run_state(run["seq"])
+        self.assertEqual(state["state"], "stale")
+        self.assertIn("probe.py", state["reason"])
+
+    def test_deleting_the_script_makes_the_run_stale(self):
+        path = self.script()
+        run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
+        path.unlink()
+        state = self.led.run_state(run["seq"])
+        self.assertEqual(state["state"], "stale")
+        self.assertIn("probe.py", state["reason"])
+
+    def test_editing_a_file_the_command_does_not_name_leaves_it_fresh(self):
+        path = self.script()
+        other = self.script(name="untouched.py")
+        run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
+        other.write_text("print('changed')")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+
+    def test_a_command_naming_no_file_still_runs(self):
+        proof = self.record(self.execution([sys.executable, "-c", "print('ok')"]))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "pass")
+        self.assertEqual(json.loads(run["environment"]).get("code", {}), {})
+
+    def test_the_interpreter_is_not_hashed(self):
+        path = self.script()
+        run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
+        self.assertNotIn(sys.executable, json.loads(run["environment"])["code"])
+
+    def test_a_data_file_the_command_names_is_pinned_too(self):
+        script = self.script(text="import sys; print(open(sys.argv[1]).read())")
+        data = Path(self.dir.name) / "input.csv"
+        data.write_text("a,b\n1,2\n")
+        proof = self.record(
+            self.execution([sys.executable, str(script), str(data)],
+                           expect={"stdout_contains": "1,2"})
+        )
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "pass")
+        data.write_text("a,b\n9,9\n")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
 
 
 class OneRunnerAtATime(RunCase):

@@ -341,11 +341,12 @@ accident, which is why it stays.
 Stale when one of them changes.
 **Success Criteria**: editing a script after a Run makes that Run Stale, whether
 or not anyone registered the script as an Artifact.
-**Tests**: a Run over a script is fresh; editing the script makes it stale and
-the reason names the file; editing a file the command does not name leaves it
-fresh; a command naming no file still fingerprints; an interpreter found only
-through PATH is not hashed.
-**Status**: Not Started
+**Tests**: a Run over a script is fresh; the Run records the hash it saw;
+editing the script makes it stale and the reason names the file; deleting it
+does the same; editing a file the command does not name leaves it fresh; a
+command naming no file still runs; the interpreter is not hashed; a data file
+the command names is pinned too.
+**Status**: Complete. 283 tests pass on 3.12 and 3.9. Recorded as ADR 0014.
 
 ### Why the obvious fix was wrong
 
