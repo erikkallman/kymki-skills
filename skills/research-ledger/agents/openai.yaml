@@ -1,0 +1,4 @@
+interface:
+  display_name: "Research ledger"
+  short_description: "Record small verifiable claims against a hypothesis"
+  default_prompt: "Use $research-ledger to record what you find as verifiable claims, so a later session can pick this up without asking you."

@@ -68,6 +68,13 @@ This skills has relatively untested interactions with write2 and [beacon](./skil
 
 ### beacon — experimental
 
+[research-ledger](./skills/research-ledger/SKILL.md) records small verifiable
+claims against a hypothesis in a SQLite store several agents can write to at
+different times. Every claim carries a way to prove it, and the store runs the
+proofs it can run rather than taking an agent's word for them. Use it when
+research outlives one session, or when a later agent has to continue work it
+did not do.
+
 [beacon](./skills/beacon/SKILL.md) constrains sentence form in technical
 documentation. It reads the document structure, sorts each span into a mode, and
 applies only that mode's rules while it drafts. It then lints the draft and

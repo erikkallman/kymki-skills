@@ -5,6 +5,7 @@
     "./skills/map-repo",
     "./skills/metaline",
     "./skills/plain",
+    "./skills/research-ledger",
     "./skills/rust-implementation/check-rust-code",
     "./skills/rust-implementation/check-scientific-code",
     "./skills/rust-implementation/check-task-fit",

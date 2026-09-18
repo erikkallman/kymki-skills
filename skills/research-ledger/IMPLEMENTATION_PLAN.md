@@ -417,4 +417,26 @@ without data, and here is the data.
 **Goal**: measure the cost of a proved Claim before and after, and record both.
 **Success Criteria**: an honest number to set against the experiment's 217 ms.
 **Tests**: a repeatable script in `bench/`, run enough times to report a spread.
-**Status**: Not Started
+**Status**: Complete. `bench/write_cost.py`, ten Claims a round, five rounds.
+
+| way | ms per Claim | |
+| --- | --- | --- |
+| proved: `record` then `run` | 465.7 | how it worked before |
+| proved: `observe` | 256.7 | 1.8 times cheaper |
+| written: `record` one at a time | 212.9 | |
+| written: `record --from` a list | 20.9 | 10.2 times cheaper |
+
+Compare inside a group and never across one. A batch writes Claims and runs
+nothing, so setting it against `record` then `run` would count work it never
+did. The benchmark says so in its own docstring, because a number this easy to
+quote is a number somebody will quote wrongly.
+
+`record` alone at 212.9 ms lands on the experiment's independently measured
+217 ms, from a different harness on a different day. That is the closest thing
+to a replication this project has.
+
+**What it does not fix.** A bare `record` is 212.9 ms and `observe` is 256.7 ms,
+so python starting up is still most of the cost of a single proved Claim. A
+batch hides it by paying once for many. Nothing here gets one proved Claim under
+about 250 ms, and nothing will while every call starts a process. That is the
+number an MCP server or a long-lived session would be judged against.

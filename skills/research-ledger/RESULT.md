@@ -139,3 +139,56 @@ Not "run it again and hope". In order:
 
 Nothing here says the idea is wrong. It says the idea is unproven, the
 implementation is expensive, and the one test run so far went against it.
+
+
+---
+
+# What changed since, 2026-09-18
+
+The experiment above is left exactly as written. This section records what was
+done about it.
+
+## Fixed
+
+**The code a Proof runs is pinned** (ADR 0014). A Run hashes every file its
+command names and goes Stale when one changes. The fix the report recommended,
+rehashing inline Artifacts, would have fixed nothing: those bytes sit under a
+write-once trigger and cannot drift. The hole was that the store holds a copy
+and the command runs the original.
+
+**Search reads the restatement.** A quantity Claim is now findable by the
+sentence a person would type. The raw body was unsearchable too, because `fold`
+split on whitespace and JSON punctuation glued the words together.
+
+**Writing costs less.** `observe` writes a Claim and runs its Proof in one call.
+`record --from` takes a list and writes it in one transaction.
+
+| way | ms per Claim |
+| --- | --- |
+| proved: `record` then `run` | 465.7 |
+| proved: `observe` | 256.7 |
+| written: `record` one at a time | 212.9 |
+| written: `record --from` a list | 20.9 |
+
+`record` alone at 212.9 ms lands on the 217 ms measured during the experiment,
+by a different harness on a different day.
+
+**Entry works**, **`wake` no longer runs other agents' commands on sight**, and
+**`record` takes a file** rather than nine flags. Those three came out of using
+the store for a real session, not from this experiment.
+
+## Still open
+
+A search token is still never spent. `expect` still cannot state a threshold.
+`_last_number` is still load-bearing and undocumented. `readback --usable` is
+still refused. Nothing still adds a second Relevance to an existing Claim.
+
+## What this does not change
+
+The experiment result stands. Warm took 32 steps against cold's 17, and the
+store saved 12 percent of the research while charging 17 steps of bookkeeping.
+Cheaper writing lowers the charge; it does not raise the saving.
+
+The untested case is still the one the design was argued for: a question where
+prior work is most of the job. Until that runs, the value of this store is
+unproven, and one run went against it.
