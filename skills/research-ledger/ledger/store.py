@@ -798,66 +798,158 @@ class Ledger(Projections):
         moment of the observation, because a session that runs out of context
         never reaches a closing write-back step.
         """
+        written = self.record_many(
+            [
+                {
+                    "form": form,
+                    "body": body,
+                    "falsifier": falsifier,
+                    "names": names,
+                    "proof": proof,
+                    "relevance": relevance,
+                    "token": token,
+                    "restatement": restatement,
+                }
+            ],
+            agent=agent,
+            session=session,
+        )
+        return written[0]
+
+    def record_many(self, claims, agent: str, session: str):
+        """Write several Claims in one transaction, or write none of them.
+
+        Same door as `record`, which calls this with a list of one. A batch
+        exists because the experiment measured 217 ms of python startup per
+        Claim and one commit per Claim on top, and a session that records
+        twenty observations should pay both once.
+
+        Every Claim is checked before any is written, so a batch that would be
+        refused leaves nothing behind.
+        """
+        prepared = [self._prepare(claim) for claim in claims]
+        with self._write() as conn:
+            for ready in prepared:
+                self._insert(conn, ready, agent, session)
+        return [ready["claim"] for ready in prepared]
+
+    @staticmethod
+    def _prepare(claim: dict) -> dict:
+        """Check one Claim and work out its ids, touching no connection."""
+        form = claim["form"]
+        body = claim["body"]
+        proof = claim["proof"]
+        relevance = claim["relevance"]
         check_claim(
-            form=form, body=body, falsifier=falsifier, names=names, restatement=restatement
+            form=form,
+            body=body,
+            falsifier=claim["falsifier"],
+            names=claim["names"],
+            restatement=claim.get("restatement"),
         )
         kind = proof.get("kind")
         proof_body = proof.get("body")
-        horizon = proof.get("horizon_days")
-        check_proof(kind, proof_body, horizon)
+        check_proof(kind, proof_body, proof.get("horizon_days"))
         check_relevance(relevance.get("direction"))
 
         identifier = claim_id(form, body)
-        text = _as_text(form, body)
-        proof_key = proof_id(identifier, kind, proof_body)
-        hypothesis = relevance.get("hypothesis")
+        return dict(
+            claim,
+            claim=identifier,
+            text=_as_text(form, body),
+            kind=kind,
+            proof_body=proof_body,
+            horizon=proof.get("horizon_days"),
+            proof_key=proof_id(identifier, kind, proof_body),
+            hypothesis=relevance.get("hypothesis"),
+            direction=relevance["direction"],
+        )
 
-        with self._write() as conn:
-            self._require_token(conn, token, agent)
-            if conn.execute(
-                "SELECT 1 FROM hypotheses WHERE id = ?", (hypothesis,)
-            ).fetchone() is None:
-                raise Invalid("no hypothesis %r in this ledger" % hypothesis)
+    def _insert(self, conn, ready: dict, agent: str, session: str) -> None:
+        self._require_token(conn, ready["token"], agent)
+        if conn.execute(
+            "SELECT 1 FROM hypotheses WHERE id = ?", (ready["hypothesis"],)
+        ).fetchone() is None:
+            raise Invalid("no hypothesis %r in this ledger" % ready["hypothesis"])
 
+        conn.execute(
+            "INSERT OR IGNORE INTO claims"
+            "(id, form, falsifier, restatement, search_token,"
+            " created_at, created_by, session_id) "
+            "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+            (ready["claim"], ready["form"], ready["falsifier"],
+             ready.get("restatement"), ready["token"], agent, session),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO phrasings"
+            "(claim_id, parent_seq, body, written_at, written_by, session_id) "
+            "VALUES (?, 0, ?, %s, ?, ?)" % STAMP,
+            (ready["claim"], ready["text"], agent, session),
+        )
+        for name in ready["names"]:
             conn.execute(
-                "INSERT OR IGNORE INTO claims"
-                "(id, form, falsifier, restatement, search_token,"
-                " created_at, created_by, session_id) "
-                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
-                (identifier, form, falsifier, restatement, token, agent, session),
+                "INSERT OR IGNORE INTO claim_names(claim_id, name) VALUES (?, ?)",
+                (ready["claim"], name),
             )
-            conn.execute(
-                "INSERT OR IGNORE INTO phrasings"
-                "(claim_id, parent_seq, body, written_at, written_by, session_id) "
-                "VALUES (?, 0, ?, %s, ?, ?)" % STAMP,
-                (identifier, text, agent, session),
+        conn.execute(
+            "INSERT OR IGNORE INTO proofs"
+            "(id, claim_id, kind, body, horizon_days, added_at, added_by, session_id) "
+            "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
+            (ready["proof_key"], ready["claim"], ready["kind"],
+             json.dumps(ready["proof_body"], sort_keys=True), ready["horizon"],
+             agent, session),
+        )
+        conn.execute(
+            "INSERT OR IGNORE INTO relevances"
+            "(claim_id, hypothesis_id, direction, asserted_at, asserted_by, session_id) "
+            "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+            (ready["claim"], ready["hypothesis"], ready["direction"], agent, session),
+        )
+
+    def observe(
+        self,
+        form: str,
+        body,
+        falsifier: str,
+        names,
+        proof: dict,
+        relevance: dict,
+        agent: str,
+        session: str,
+        token: str,
+        restatement: str = None,
+        cwd=None,
+        timeout: int = None,
+    ) -> dict:
+        """Write a Claim and run its Proof in one call.
+
+        A proved Claim used to cost two processes, `record` then `run`, and the
+        experiment measured 217 ms of python startup in each. This makes it one.
+
+        There is no verdict argument here either, for the reason in ADR 0007.
+        The Claim is validated before anything executes, so a Claim the store
+        would refuse never runs a command.
+        """
+        if proof.get("kind") != "execution":
+            raise LedgerError(
+                "only an execution proof can be observed; record a %s and attest it"
+                % proof.get("kind")
             )
-            for name in names:
-                conn.execute(
-                    "INSERT OR IGNORE INTO claim_names(claim_id, name) VALUES (?, ?)",
-                    (identifier, name),
-                )
-            conn.execute(
-                "INSERT OR IGNORE INTO proofs"
-                "(id, claim_id, kind, body, horizon_days, added_at, added_by, session_id) "
-                "VALUES (?, ?, ?, ?, ?, %s, ?, ?)" % STAMP,
-                (
-                    proof_key,
-                    identifier,
-                    kind,
-                    json.dumps(proof_body, sort_keys=True),
-                    horizon,
-                    agent,
-                    session,
-                ),
-            )
-            conn.execute(
-                "INSERT OR IGNORE INTO relevances"
-                "(claim_id, hypothesis_id, direction, asserted_at, asserted_by, session_id) "
-                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
-                (identifier, hypothesis, relevance["direction"], agent, session),
-            )
-        return identifier
+        claim = self.record(
+            form=form,
+            body=body,
+            falsifier=falsifier,
+            names=names,
+            proof=proof,
+            relevance=relevance,
+            agent=agent,
+            session=session,
+            token=token,
+            restatement=restatement,
+        )
+        identifier = proof_id(claim, proof["kind"], proof["body"])
+        run = self.run(identifier, agent=agent, session=session, cwd=cwd, timeout=timeout)
+        return {"claim": claim, "proof": identifier, "run": run}
 
     def _require_token(self, conn, token: str, agent: str) -> None:
         window = "%+d seconds" % -self.token_ttl_seconds

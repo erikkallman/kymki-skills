@@ -90,6 +90,94 @@ class Walkthrough(CliCase):
         self.assertIn("status", self.ledger("status", hypothesis))
 
 
+class ObserveThroughTheCli(CliCase):
+    def test_one_call_writes_a_proved_claim(self):
+        hypothesis = self.hypothesis()
+        token = self.ledger("search", "residual")["token"]
+        claim = {
+            "form": "prose",
+            "body": "the residual falls below 1e-8 by iteration 200",
+            "falsifier": "the residual is above 1e-8 at iteration 200",
+            "names": ["solver-a"],
+            "hypothesis": hypothesis,
+            "direction": "supports",
+            "proof_kind": "execution",
+            "proof_body": {"command": [sys.executable, "-c", "print('ok')"],
+                           "expect": {"exit_code": 0}},
+            "token": token,
+        }
+        path = Path(self.dir.name) / "claim.json"
+        path.write_text(json.dumps(claim))
+        answer = self.ledger("observe", "--from", str(path))
+        self.assertEqual(answer["run"]["verdict"], "pass")
+        self.assertTrue(answer["claim"].startswith("c_"))
+
+    def test_a_refused_claim_exits_non_zero(self):
+        hypothesis = self.hypothesis()
+        token = self.ledger("search", "residual")["token"]
+        claim = {
+            "form": "prose",
+            "body": "the residual falls below 1e-8",
+            "falsifier": "   ",
+            "names": ["solver-a"],
+            "hypothesis": hypothesis,
+            "direction": "supports",
+            "proof_kind": "execution",
+            "proof_body": {"command": ["true"], "expect": {"exit_code": 0}},
+            "token": token,
+        }
+        path = Path(self.dir.name) / "claim.json"
+        path.write_text(json.dumps(claim))
+        answer = self.ledger("observe", "--from", str(path), expect=2)
+        self.assertIn("falsifier", answer["error"])
+
+
+class BatchThroughTheCli(CliCase):
+    def claims(self, hypothesis, token, count=3, spoil=None):
+        made = []
+        for index in range(count):
+            claim = {
+                "form": "prose",
+                "body": "observation number %d holds on case C" % index,
+                "falsifier": "observation number %d fails on case C" % index,
+                "names": ["solver-a"],
+                "hypothesis": hypothesis,
+                "direction": "supports",
+                "proof_kind": "execution",
+                "proof_body": {"command": ["true"], "expect": {"exit_code": 0}},
+                "token": token,
+            }
+            made.append(claim)
+        if spoil is not None:
+            made[spoil]["falsifier"] = "   "
+        return made
+
+    def write(self, claims):
+        path = Path(self.dir.name) / "claims.json"
+        path.write_text(json.dumps(claims))
+        return str(path)
+
+    def test_a_list_writes_every_claim(self):
+        hypothesis = self.hypothesis()
+        token = self.ledger("search", "observation")["token"]
+        answer = self.ledger("record", "--from", self.write(self.claims(hypothesis, token)))
+        self.assertEqual(len(answer["claims"]), 3)
+
+    def test_one_bad_claim_writes_nothing(self):
+        hypothesis = self.hypothesis()
+        token = self.ledger("search", "observation")["token"]
+        path = self.write(self.claims(hypothesis, token, spoil=1))
+        self.ledger("record", "--from", path, expect=2)
+        self.assertEqual(self.ledger("list")["hypotheses"][0]["supports"], 0)
+
+    def test_a_single_claim_object_still_works(self):
+        hypothesis = self.hypothesis()
+        token = self.ledger("search", "observation")["token"]
+        answer = self.ledger("record", "--from",
+                             self.write(self.claims(hypothesis, token, count=1)[0]))
+        self.assertTrue(answer["claim"].startswith("c_"))
+
+
 class Refusals(CliCase):
     def test_writing_without_a_search_is_refused(self):
         hypothesis = self.hypothesis()

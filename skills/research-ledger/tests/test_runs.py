@@ -355,6 +355,84 @@ class PinnedCode(RunCase):
         self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
 
 
+class Observe(RunCase):
+    """One call for a proved Claim, instead of record and then run.
+
+    The experiment measured 217 ms per Claim, nearly all of it python starting
+    up. A proved Claim cost two of those. This makes it one.
+    """
+
+    def fields(self, command=None, body="the residual falls below 1e-8 by iteration 200",
+               names=("solver-a",), expect=None):
+        command = command or [sys.executable, "-c", "print('ok')"]
+        token = self.led.search(str(body), agent="agent-1", session="s1")["token"]
+        return {
+            "form": "prose",
+            "body": body,
+            "falsifier": "the residual is above 1e-8 at iteration 200",
+            "names": list(names),
+            "proof": {"kind": "execution",
+                      "body": {"command": command, "expect": expect or {"exit_code": 0}}},
+            "relevance": {"hypothesis": self.hid, "direction": "supports"},
+            "agent": "agent-1",
+            "session": "s1",
+            "token": token,
+        }
+
+    def test_one_call_writes_the_claim_and_runs_it(self):
+        seen = self.led.observe(**self.fields())
+        self.assertEqual(self.led.count("claims"), 1)
+        self.assertEqual(self.led.count("proofs"), 1)
+        self.assertEqual(self.led.count("runs"), 1)
+        self.assertEqual(seen["run"]["verdict"], "pass")
+
+    def test_it_returns_the_claim_and_the_proof_it_wrote(self):
+        seen = self.led.observe(**self.fields())
+        self.assertTrue(seen["claim"].startswith("c_"))
+        self.assertEqual(self.led.proofs_of(seen["claim"])[0]["id"], seen["proof"])
+
+    def test_a_failing_command_still_records_the_claim(self):
+        seen = self.led.observe(
+            **self.fields(command=[sys.executable, "-c", "raise SystemExit(1)"])
+        )
+        self.assertEqual(self.led.count("claims"), 1)
+        self.assertEqual(seen["run"]["verdict"], "fail")
+
+    def test_a_refused_claim_runs_no_command(self):
+        marker = Path(self.dir.name) / "ran.txt"
+        with self.assertRaises(Invalid):
+            self.led.observe(
+                **self.fields(
+                    command=[sys.executable, "-c", "open(%r, 'w').write('x')" % str(marker)],
+                    names=(),
+                )
+            )
+        self.assertFalse(marker.exists())
+        self.assertEqual(self.led.count("claims"), 0)
+
+    def test_the_caller_cannot_state_a_verdict(self):
+        self.assertNotIn("verdict", inspect.signature(self.led.observe).parameters)
+
+    def test_only_an_execution_proof_can_be_observed(self):
+        fields = self.fields()
+        fields["proof"] = {
+            "kind": "citation",
+            "body": {"source": "https://example.org", "quote": "q", "read_on": "2026-09-18"},
+            "horizon_days": 90,
+        }
+        with self.assertRaises(LedgerError):
+            self.led.observe(**fields)
+        self.assertEqual(self.led.count("claims"), 0)
+
+    def test_the_code_is_pinned_the_same_way(self):
+        script = Path(self.dir.name) / "probe.py"
+        script.write_text("print('ok')")
+        seen = self.led.observe(**self.fields(command=[sys.executable, str(script)]))
+        self.assertEqual(self.led.run_state(seen["run"]["seq"])["state"], "fresh")
+        script.write_text("print('changed')")
+        self.assertEqual(self.led.run_state(seen["run"]["seq"])["state"], "stale")
+
+
 class OneRunnerAtATime(RunCase):
     def test_six_runners_racing_one_proof_produce_one_run(self):
         proof = self.record(self.execution(SLEEP))

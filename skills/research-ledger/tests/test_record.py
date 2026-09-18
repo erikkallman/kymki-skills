@@ -100,6 +100,71 @@ class OneOperation(RecordCase):
             self.record(relevance={"hypothesis": self.hid, "direction": "sort of"})
 
 
+class ManyAtOnce(RecordCase):
+    """One transaction for a batch, instead of one process per Claim.
+
+    Bookkeeping was 17 of warm's 32 steps in the experiment, and 217 ms of each
+    Claim was python starting up. A batch pays that once.
+    """
+
+    def one(self, body, **overrides):
+        fields = {
+            "form": "prose",
+            "body": body,
+            "falsifier": "the opposite of %s" % body,
+            "names": ["solver-a"],
+            "proof": PROOF,
+            "relevance": {"hypothesis": self.hid, "direction": "supports"},
+            "token": self.led.search("seed", agent="agent-1", session="s1")["token"],
+        }
+        fields.update(overrides)
+        return fields
+
+    def batch(self, count=4):
+        return [self.one("observation number %d holds on case C" % i) for i in range(count)]
+
+    def test_a_batch_writes_every_claim(self):
+        written = self.led.record_many(self.batch(4), agent="agent-1", session="s1")
+        self.assertEqual(len(written), 4)
+        self.assertEqual(self.led.count("claims"), 4)
+        self.assertEqual(self.led.count("proofs"), 4)
+        self.assertEqual(self.led.count("relevances"), 4)
+
+    def test_one_bad_claim_refuses_the_whole_batch(self):
+        claims = self.batch(3)
+        claims[2]["falsifier"] = "   "
+        with self.assertRaises(Invalid):
+            self.led.record_many(claims, agent="agent-1", session="s1")
+        self.assertEqual(self.led.count("claims"), 0)
+
+    def test_a_bad_hypothesis_refuses_the_whole_batch(self):
+        claims = self.batch(3)
+        claims[1]["relevance"] = {"hypothesis": "h_missing", "direction": "supports"}
+        with self.assertRaises(Invalid):
+            self.led.record_many(claims, agent="agent-1", session="s1")
+        self.assertEqual(self.led.count("claims"), 0)
+
+    def test_a_stale_token_refuses_the_whole_batch(self):
+        claims = self.batch(3)
+        claims[1]["token"] = "t_invented"
+        with self.assertRaises(StaleToken):
+            self.led.record_many(claims, agent="agent-1", session="s1")
+        self.assertEqual(self.led.count("claims"), 0)
+
+    def test_a_batch_of_one_matches_a_single_record(self):
+        written = self.led.record_many([self.one("the residual falls below 1e-8")],
+                                       agent="agent-1", session="s1")
+        self.assertEqual(self.led.count("claims"), 1)
+        self.assertTrue(written[0].startswith("c_"))
+
+    def test_the_same_claim_twice_in_one_batch_writes_one_row(self):
+        claims = [self.one("the residual falls below 1e-8"),
+                  self.one("the residual falls below 1e-8")]
+        written = self.led.record_many(claims, agent="agent-1", session="s1")
+        self.assertEqual(written[0], written[1])
+        self.assertEqual(self.led.count("claims"), 1)
+
+
 class SearchReadsWhatAPersonWould(RecordCase):
     """A quantity Claim's body is JSON. Its restatement is the sentence.
 

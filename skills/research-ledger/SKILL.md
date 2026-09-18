@@ -123,6 +123,31 @@ a field name cannot quietly cost you the field.
 Two proofs of one claim by different routes are corroboration, and the store
 counts them. Two claims saying one thing are a mess nothing can count.
 
+## Two ways to pay less for writing
+
+A claim used to cost two processes when you proved it, `record` then `run`, and
+python starting up is most of that cost. Both of these cut it.
+
+**One command for a proved claim.** `observe` writes the claim and runs its
+proof in one call. Same fields as `record`, and the store still decides the
+verdict:
+
+```bash
+python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
+  observe --from claim.json
+```
+
+The claim is checked before anything executes, so a claim the store would
+refuse never runs your command.
+
+**One commit for a batch.** Hand `record --from` a JSON list and every claim is
+written in one transaction. Every claim is checked before any is written, so a
+batch that would be refused leaves nothing behind.
+
+This does not license batching at the end of a session. A claim you plan to
+write later is a claim that may never exist, and that rule has not moved. Batch
+the claims you make together, in the moment you make them.
+
 ## What a claim needs
 
 | field | rule |
@@ -238,7 +263,8 @@ to know which command you ran in order to read the answer.
 | `triage` | `triage` seq, `hypothesis` id, `cost`, `consequence` |
 | `queue` | `next` list, `unjudged` list, `ranked_total`, `unjudged_total` |
 | `search` | `token`, `candidates` list |
-| `record` | `claim` id, `proofs` list |
+| `record` | `claim` id and `proofs` list, or `claims` list when you hand it a list |
+| `observe` | `claim` id, `proof` id, `run` row |
 | `proof` | `proof` id |
 | `run` | `run` row |
 | `attest` | `run` row |

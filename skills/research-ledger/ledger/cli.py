@@ -83,6 +83,31 @@ RECORD_FIELDS = (
 )
 
 
+def _one_claim(given, source) -> dict:
+    """Check one claim read from a file, and refuse a field name it does not know.
+
+    A field the command drops in silence costs you the field and says nothing,
+    which is worse than a refusal you can read.
+    """
+    unknown = sorted(set(given) - set(RECORD_FIELDS))
+    if unknown:
+        raise Invalid(
+            "%s holds fields this command does not know: %s"
+            % (source, ", ".join(unknown))
+        )
+    missing = [
+        name for name in ("form", "body", "falsifier", "names", "hypothesis",
+                          "direction", "proof_kind", "proof_body", "token")
+        if not given.get(name)
+    ]
+    if missing:
+        raise Invalid("%s is missing %s" % (source, ", ".join(missing)))
+    fields = {name: given.get(name) for name in RECORD_FIELDS}
+    if isinstance(fields["names"], str):
+        fields["names"] = [fields["names"]]
+    return fields
+
+
 def _record_fields(args) -> dict:
     """The claim to write, from a file or from the flags.
 
@@ -101,44 +126,66 @@ def _record_fields(args) -> dict:
 
     with open(args.source) as handle:
         given = json.load(handle)
-    unknown = sorted(set(given) - set(RECORD_FIELDS))
-    if unknown:
-        raise Invalid(
-            "%s holds fields this command does not know: %s"
-            % (args.source, ", ".join(unknown))
-        )
-    missing = [
-        name for name in ("form", "body", "falsifier", "names", "hypothesis",
-                          "direction", "proof_kind", "proof_body", "token")
-        if not given.get(name)
-    ]
-    if missing:
-        raise Invalid(
-            "%s is missing %s" % (args.source, ", ".join(missing))
-        )
-    fields = {name: given.get(name) for name in RECORD_FIELDS}
-    if isinstance(fields["names"], str):
-        fields["names"] = [fields["names"]]
-    return fields
+    if isinstance(given, list):
+        raise Invalid("%s holds several claims; read it with _record_batch" % args.source)
+    return _one_claim(given, args.source)
 
 
-def command_record(led, args):
-    fields = _record_fields(args)
+def _record_batch(args):
+    """Every claim in the file, or None when the file holds only one.
+
+    A list is the whole point: python starts once and the claims share one
+    commit, instead of paying both per claim.
+    """
+    if args.source is None:
+        return None
+    with open(args.source) as handle:
+        given = json.load(handle)
+    if not isinstance(given, list):
+        return None
+    return [_one_claim(claim, args.source) for claim in given]
+
+
+def _as_claim(fields) -> dict:
     proof = {"kind": fields["proof_kind"], "body": fields["proof_body"]}
     if fields.get("horizon_days") is not None:
         proof["horizon_days"] = fields["horizon_days"]
-    claim = led.record(
-        form=fields["form"],
-        body=fields["body"],
-        falsifier=fields["falsifier"],
-        names=fields["names"],
-        proof=proof,
-        relevance={"hypothesis": fields["hypothesis"], "direction": fields["direction"]},
-        token=fields["token"],
-        restatement=fields.get("restatement"),
-        **who(args)
-    )
+    return {
+        "form": fields["form"],
+        "body": fields["body"],
+        "falsifier": fields["falsifier"],
+        "names": fields["names"],
+        "proof": proof,
+        "relevance": {"hypothesis": fields["hypothesis"], "direction": fields["direction"]},
+        "token": fields["token"],
+        "restatement": fields.get("restatement"),
+    }
+
+
+def command_record(led, args):
+    """One claim gives back `claim`, a list gives back `claims`.
+
+    The shape mirrors what you handed in, so no key ever carries two kinds and
+    a caller that passes one claim reads the same key it always did.
+    """
+    batch = _record_batch(args)
+    if batch is not None:
+        written = led.record_many([_as_claim(f) for f in batch], **who(args))
+        proofs = [row for claim in written for row in plain(led.proofs_of(claim))]
+        return {"claims": written, "proofs": proofs}
+
+    fields = _record_fields(args)
+    claim = led.record(**dict(_as_claim(fields), **who(args)))
     return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
+
+
+def command_observe(led, args):
+    seen = led.observe(
+        cwd=args.cwd,
+        timeout=args.timeout,
+        **dict(_as_claim(_record_fields(args)), **who(args))
+    )
+    return {"claim": seen["claim"], "proof": seen["proof"], "run": plain(seen["run"])}
 
 
 def command_proof(led, args):
@@ -247,22 +294,32 @@ def build_parser() -> argparse.ArgumentParser:
     search.add_argument("--name", action="append")
     search.set_defaults(run=command_search)
 
+    def claim_arguments(parser):
+        """The fields a Claim needs. `record` writes it, `observe` writes and runs it."""
+        parser.add_argument("--from", dest="source",
+                            help="a JSON file holding the whole claim, instead of the flags")
+        parser.add_argument("--form", choices=("prose", "quantity", "relation"))
+        parser.add_argument("--body")
+        parser.add_argument("--falsifier")
+        parser.add_argument("--name", action="append")
+        parser.add_argument("--restatement")
+        parser.add_argument("--hypothesis")
+        parser.add_argument("--direction", choices=("supports", "refutes", "neutral"))
+        parser.add_argument("--proof-kind", dest="proof_kind",
+                            choices=("execution", "derivation", "citation", "measurement"))
+        parser.add_argument("--proof-body", dest="proof_body")
+        parser.add_argument("--horizon-days", dest="horizon_days", type=int)
+        parser.add_argument("--token")
+
     record = sub.add_parser("record")
-    record.add_argument("--from", dest="source",
-                        help="a JSON file holding the whole claim, instead of the flags")
-    record.add_argument("--form", choices=("prose", "quantity", "relation"))
-    record.add_argument("--body")
-    record.add_argument("--falsifier")
-    record.add_argument("--name", action="append")
-    record.add_argument("--restatement")
-    record.add_argument("--hypothesis")
-    record.add_argument("--direction", choices=("supports", "refutes", "neutral"))
-    record.add_argument("--proof-kind", dest="proof_kind",
-                        choices=("execution", "derivation", "citation", "measurement"))
-    record.add_argument("--proof-body", dest="proof_body")
-    record.add_argument("--horizon-days", dest="horizon_days", type=int)
-    record.add_argument("--token")
+    claim_arguments(record)
     record.set_defaults(run=command_record)
+
+    observe = sub.add_parser("observe")
+    claim_arguments(observe)
+    observe.add_argument("--timeout", type=int)
+    observe.add_argument("--cwd", type=Path)
+    observe.set_defaults(run=command_observe)
 
     proof = sub.add_parser("proof")
     proof.add_argument("--claim", required=True)

@@ -373,10 +373,11 @@ A script whose imports moved still reads fresh.
 
 **Goal**: `observe` runs a command and records the Claim about it in one call.
 **Success Criteria**: a proved Claim costs one process instead of two.
-**Tests**: `observe` writes claim, proof and run together; a failing command
-still records the Claim and its failing Run; a refused Claim runs no command; the
-verdict still comes from the store and `observe` takes no verdict argument.
-**Status**: Not Started
+**Tests**: `observe` writes claim, proof and run together; it returns the ids it
+wrote; a failing command still records the Claim and its failing Run; a refused
+Claim runs no command and writes nothing; `observe` takes no verdict argument;
+only an execution Proof can be observed; the code is pinned the same way.
+**Status**: Complete. 292 tests pass.
 
 ## Stage 10: many Claims in one process
 
@@ -384,9 +385,21 @@ verdict still comes from the store and `observe` takes no verdict argument.
 process.
 **Success Criteria**: the fixed cost of starting python is paid once for a
 batch, not once per Claim.
-**Tests**: a list writes every Claim; one bad Claim in a list refuses the whole
-list and writes nothing; a single Claim object still works unchanged.
-**Status**: Not Started
+**Tests**: a batch writes every Claim; one bad Claim refuses the whole batch; a
+bad hypothesis or a stale token does the same; a batch of one matches a single
+record; the same Claim twice in one batch writes one row; through the CLI a list
+writes every Claim, one bad Claim writes nothing, and a single Claim object
+still returns `claim`.
+**Status**: Complete. 301 tests pass.
+
+`record` now calls `record_many` with a list of one, so there is still one write
+path rather than two. `_prepare` checks a Claim and touches no connection;
+`_insert` writes it inside a transaction the caller owns. That split is what
+lets a batch check everything before writing anything.
+
+The output shape mirrors the input: one Claim gives back `claim`, a list gives
+back `claims`. A key still carries one kind, `tests/test_shapes.py` still
+passes, and a caller that hands over one Claim reads the key it always read.
 
 ### Why not an MCP server
 
