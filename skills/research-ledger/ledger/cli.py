@@ -230,7 +230,7 @@ def command_readback(led, args):
 def command_retract(led, args):
     seq = led.retract(
         args.claim, args.because, args.reason, args.agent, args.session,
-        run_seq=args.run, other_claim_id=args.other,
+        run_seq=args.run_seq, other_claim_id=args.other,
     )
     return {"retraction": seq}
 
@@ -369,7 +369,9 @@ def build_parser() -> argparse.ArgumentParser:
     retract.add_argument("--because", required=True,
                          choices=("failing_run", "contradicting_claim", "withdrawn"))
     retract.add_argument("--reason", required=True)
-    retract.add_argument("--run", type=int)
+    # dest, because `run` is the subcommand dispatch key that
+    # set_defaults writes below, exactly as `wake --run` does.
+    retract.add_argument("--run", type=int, dest="run_seq")
     retract.add_argument("--other")
     retract.set_defaults(run=command_retract)
 

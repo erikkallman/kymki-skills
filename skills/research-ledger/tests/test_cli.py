@@ -234,6 +234,45 @@ class Refusals(CliCase):
         self.assertIn("no ledger", json.loads(finished.stdout.decode())["error"])
 
 
+class Retraction(CliCase):
+    """--run on retract once collided with the subcommand dispatch key, so every
+    retraction died binding a function object into the run_seq column."""
+
+    def test_a_withdrawn_claim_is_retracted(self):
+        hypothesis = self.hypothesis()
+        written = self.record(hypothesis)
+        answer = self.ledger(
+            "retract", written["claim"],
+            "--because", "withdrawn",
+            "--reason", "the case it measured was the wrong one",
+        )
+        self.assertEqual(answer["retraction"], 1)
+
+    def test_a_retraction_can_cite_a_failing_run(self):
+        hypothesis = self.hypothesis()
+        written = self.record(hypothesis)
+        run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        answer = self.ledger(
+            "retract", written["claim"],
+            "--because", "failing_run",
+            "--run", run["seq"],
+            "--reason", "the proof this claim rested on does not pass",
+        )
+        self.assertEqual(answer["retraction"], 1)
+
+    def test_a_retraction_citing_a_run_that_is_not_there_is_refused(self):
+        hypothesis = self.hypothesis()
+        written = self.record(hypothesis)
+        answer = self.ledger(
+            "retract", written["claim"],
+            "--because", "failing_run",
+            "--run", "9999",
+            "--reason", "points at nothing",
+            expect=3,
+        )
+        self.assertIn("no run", answer["error"])
+
+
 class Deferral(CliCase):
     def test_a_deferred_hypothesis_needs_a_wake_condition(self):
         hypothesis = self.hypothesis()

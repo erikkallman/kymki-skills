@@ -440,3 +440,55 @@ so python starting up is still most of the cost of a single proved Claim. A
 batch hides it by paying once for many. Nothing here gets one proved Claim under
 about 250 ms, and nothing will while every call starts a process. That is the
 number an MCP server or a long-lived session would be judged against.
+
+# Round three: the store was lying
+
+`AUDIT-2026-09.md` records an outside audit, what I reproduced, and where I
+disagree about what to do next. Stages 12 to 14 are the three findings that make
+the store report things its own evidence contradicts. They come before any
+roadmap work.
+
+## Stage 12: a Proof passes only when it should
+
+**Goal**: `expect` refuses a key it does not know, and a result that is not a
+finite number is never a pass.
+**Success Criteria**: no expectation can be satisfied by a typo or by `nan`.
+**Tests**: `nan` and `inf` read as inconclusive rather than pass; an unknown key
+in `expect` is refused at write time; a known key beside an unknown one is still
+refused; a non-finite expected value or tolerance is refused; every existing
+expectation still passes.
+**Status**: Not Started
+
+## Stage 13: one Claim is one assertion
+
+**Goal**: Canonical Names join the Claim id, and a second write that disagrees
+about the Falsifier or the Restatement is refused rather than dropped.
+**Success Criteria**: two measurements about different subjects cannot become
+one Claim, and no field is lost in silence.
+**Tests**: same body and different names give different Claims; same body and
+same names give one Claim; an identical rewrite stays idempotent; a rewrite with
+a different Falsifier is refused and says so; likewise a different Restatement;
+names never merge across subjects.
+**Status**: Not Started
+
+## Stage 14: support means evidence
+
+**Goal**: the computed state rests only on Claims that are not retracted and
+hold a fresh passing Run.
+**Success Criteria**: a Hypothesis whose only Claim is retracted, unproven or
+failing does not read as supported.
+**Tests**: a retracted Claim leaves the evidence count; an unrun Claim does the
+same; a Claim whose only Run failed does the same; a Claim with a fresh passing
+Run counts; a stale Run stops counting; the asserted counts still report what
+Agents claimed, under their own key.
+**Status**: Not Started
+
+## Next, and not in these stages
+
+Entry cost. 0.22 s at 100 Claims, 3.41 s at 400, 13.73 s at 800. The Dossier
+scans every Claim and compares quantity Claims pairwise before it slices. The
+existing scale test measures the Dossier's byte size and passes throughout,
+which is a success criterion measuring the wrong thing.
+
+Then the paired evaluation on a prior-work-heavy question, before any
+coordinator work. See `AUDIT-2026-09.md` for the argument.
