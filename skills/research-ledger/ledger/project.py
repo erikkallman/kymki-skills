@@ -221,6 +221,7 @@ class Projections:
         return found[:cap]
 
     def computed_status(self, counts: dict) -> str:
+        """Read this from `evidence`, never from asserted counts."""
         if counts["supports"] > counts["refutes"] and counts["supports"] > 0:
             return "supported"
         if counts["refutes"] > counts["supports"]:
@@ -236,6 +237,11 @@ class Projections:
         status_row = self.status(hypothesis)
 
         counts = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
+        # `counts` is what Agents asserted. `evidence` is what stands up: a
+        # Claim nobody retracted, holding at least one fresh passing Run. The
+        # computed state reads this one, because a retracted or unrun Claim
+        # asserting support is not support.
+        evidence = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
         supporting, refuting, disputed, unproven, broken, stale = [], [], [], [], [], []
 
         for claim in self.claims_bearing_on(hypothesis):
@@ -254,6 +260,8 @@ class Projections:
                 continue
 
             summary = self.summary_of(claim)
+            if summary["grade"]["agents"] >= 1:
+                evidence[direction] += 1
             if direction == "supports":
                 supporting.append(summary)
             elif direction == "refutes":
@@ -282,7 +290,7 @@ class Projections:
         refuting.sort(key=by_strength)
 
         declared = status_row["status"] if status_row else "open"
-        computed = self.computed_status(counts)
+        computed = self.computed_status(evidence)
 
         return {
             # `hypothesis` is an id everywhere in this codebase, so the row it
@@ -298,6 +306,7 @@ class Projections:
             "declaration_disagrees": declared not in ("open", "deferred")
             and declared != computed,
             "counts": counts,
+            "evidence": evidence,
             "supporting": supporting[:cap],
             "refuting": refuting[:cap],
             "disputed": disputed[:cap],

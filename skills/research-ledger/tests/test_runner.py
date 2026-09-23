@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from ledger.runner import execute, verdict_for  # noqa: E402
+from ledger.validate import EXPECTATIONS  # noqa: E402
 
 
 class Execute(unittest.TestCase):
@@ -100,6 +101,38 @@ class Verdicts(unittest.TestCase):
         verdict, note = verdict_for({"value": 3.2, "tolerance": 0.1}, result(stdout="quite fast"))
         self.assertEqual(verdict, "inconclusive")
         self.assertIn("number", note)
+
+    def test_an_unknown_expectation_is_an_error_here_too(self):
+        """`check_proof` refuses these at write time. The runner refuses them
+        again, so a proof built by hand cannot pass on a check nobody ran."""
+        verdict, note = verdict_for(
+            {"exit_code": 0, "stdout_contain": "MUST APPEAR"},
+            result(exit_code=0, stdout="nothing like it"),
+        )
+        self.assertEqual(verdict, "error")
+        self.assertIn("stdout_contain", note)
+
+    def test_the_known_expectations_are_one_list(self):
+        self.assertEqual(set(EXPECTATIONS), {"exit_code", "stdout_contains", "value"})
+
+    def test_a_result_of_nan_is_not_a_pass(self):
+        """NaN compares false against everything, so `distance > tolerance`
+        was false and the claim passed on a number that is not one."""
+        verdict, note = verdict_for({"value": 4.1, "tolerance": 0.05}, result(stdout="nan"))
+        self.assertEqual(verdict, "inconclusive")
+        self.assertIn("finite", note)
+
+    def test_a_result_of_infinity_is_not_a_pass(self):
+        verdict, _ = verdict_for({"value": 4.1, "tolerance": 0.05}, result(stdout="inf"))
+        self.assertEqual(verdict, "inconclusive")
+
+    def test_negative_infinity_is_not_a_pass(self):
+        verdict, _ = verdict_for({"value": 4.1, "tolerance": 0.05}, result(stdout="-inf"))
+        self.assertEqual(verdict, "inconclusive")
+
+    def test_a_real_number_still_passes(self):
+        verdict, _ = verdict_for({"value": 4.1, "tolerance": 0.05}, result(stdout="4.12"))
+        self.assertEqual(verdict, "pass")
 
     def test_every_stated_expectation_has_to_hold(self):
         verdict, _ = verdict_for(

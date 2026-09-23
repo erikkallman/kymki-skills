@@ -453,11 +453,12 @@ roadmap work.
 **Goal**: `expect` refuses a key it does not know, and a result that is not a
 finite number is never a pass.
 **Success Criteria**: no expectation can be satisfied by a typo or by `nan`.
-**Tests**: `nan` and `inf` read as inconclusive rather than pass; an unknown key
-in `expect` is refused at write time; a known key beside an unknown one is still
-refused; a non-finite expected value or tolerance is refused; every existing
-expectation still passes.
-**Status**: Not Started
+**Tests**: `nan`, `inf` and `-inf` read as inconclusive rather than pass; a real
+number still passes; an unknown key in `expect` is refused at write time; a
+known key beside an unknown one is still refused; the runner refuses one too, so
+a Proof built by hand cannot pass on a check nobody ran; a non-finite expected
+value or tolerance is refused.
+**Status**: Complete. 331 tests pass.
 
 ## Stage 13: one Claim is one assertion
 
@@ -465,11 +466,12 @@ expectation still passes.
 about the Falsifier or the Restatement is refused rather than dropped.
 **Success Criteria**: two measurements about different subjects cannot become
 one Claim, and no field is lost in silence.
-**Tests**: same body and different names give different Claims; same body and
-same names give one Claim; an identical rewrite stays idempotent; a rewrite with
-a different Falsifier is refused and says so; likewise a different Restatement;
-names never merge across subjects.
-**Status**: Not Started
+**Tests**: same body and different names give different Claims; names never
+merge across subjects; same body and same names give one Claim; name order does
+not matter; prose still dedupes; a disagreeing Falsifier is refused and says so;
+likewise a Restatement; the refusal writes nothing; an identical rewrite is
+still free.
+**Status**: Complete. Recorded as ADR 0015, which narrows ADR 0003.
 
 ## Stage 14: support means evidence
 
@@ -477,11 +479,12 @@ names never merge across subjects.
 hold a fresh passing Run.
 **Success Criteria**: a Hypothesis whose only Claim is retracted, unproven or
 failing does not read as supported.
-**Tests**: a retracted Claim leaves the evidence count; an unrun Claim does the
-same; a Claim whose only Run failed does the same; a Claim with a fresh passing
-Run counts; a stale Run stops counting; the asserted counts still report what
+**Tests**: a fresh passing Run counts; an unrun Claim does not; a retracted one
+does not; a Claim whose only Run failed does not; a stale Run stops counting;
+refuting evidence beats unproven support; the asserted counts still report what
 Agents claimed, under their own key.
-**Status**: Not Started
+**Status**: Complete. `counts` keeps its meaning and `evidence` is the new key,
+so the other repository's parser is unaffected.
 
 ## Next, and not in these stages
 

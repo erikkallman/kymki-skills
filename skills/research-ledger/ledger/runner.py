@@ -6,8 +6,11 @@ See docs/adr/0007.
 
 from __future__ import annotations
 
+import math
 import shlex
 import subprocess
+
+from ledger.validate import EXPECTATIONS
 
 DEFAULT_TIMEOUT = 600
 
@@ -66,6 +69,11 @@ def verdict_for(expect: dict, result: dict):
     is an error rather than a failure, because a failure would read as evidence
     against the Claim.
     """
+    unknown = sorted(set(expect) - set(EXPECTATIONS) - {"tolerance"})
+    if unknown:
+        # `check_proof` refuses these on the way in. Refusing them here too
+        # means a Proof built by hand cannot pass on a check nobody performed.
+        return "error", "the expect block holds %s, which nothing checks" % ", ".join(unknown)
     if result["timed_out"]:
         return "error", result["stderr"] or "the command timed out"
     if result["exit_code"] is None:
@@ -89,6 +97,10 @@ def verdict_for(expect: dict, result: dict):
         found = _last_number(result["stdout"])
         if found is None:
             return "inconclusive", "the output holds no number to compare"
+        # NaN compares false against everything, so a distance test against it
+        # was false and the Claim passed on a number that is not one.
+        if not math.isfinite(found):
+            return "inconclusive", "the output gave %s, which is not a finite number" % found
         distance = abs(found - expect["value"])
         if distance > expect["tolerance"]:
             return "fail", "expected %s within %s, got %s" % (

@@ -269,7 +269,7 @@ to know which command you ran in order to read the answer.
 | `run` | `run` row |
 | `attest` | `run` row |
 | `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
-| `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, and the lists |
+| `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |
 | `list` | `hypotheses` list, `total` |
 | `wake` | `wake` list, `ran_checks` |
 | `readback` | `readback` seq |
@@ -285,6 +285,20 @@ every key and the kind under it, and fails on any key carrying two kinds. It
 was written after three parsers were written wrong in one session, because
 `hypothesis` was an id in most places and a row in the dossier, and `status`
 was a row in one place and a bare word in two others.
+
+## Asserted is not proved
+
+The dossier reports two different counts and they are not interchangeable.
+
+`counts` is what agents asserted: how many claims bear on this hypothesis each
+way, whatever became of them.
+
+`evidence` is what stands up: claims nobody retracted, each holding at least one
+fresh passing run. `computed_state` reads this one. A retracted claim, an unrun
+claim, and a claim whose only run failed all assert support and none of them are
+support.
+
+When the two disagree, the gap is the work left to do.
 
 ## What the store will refuse
 

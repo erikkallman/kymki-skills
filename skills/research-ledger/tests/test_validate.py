@@ -170,6 +170,34 @@ class ProofStructure(unittest.TestCase):
             None,
         )
 
+    def test_an_unknown_expectation_key_is_refused(self):
+        """A key the runner ignores is a check nobody performs."""
+        with self.assertRaisesRegex(Invalid, "stdout_contain"):
+            check_proof("execution",
+                        {"command": ["pytest"], "expect": {"stdout_contain": "ok"}}, None)
+
+    def test_an_unknown_key_beside_a_known_one_is_still_refused(self):
+        with self.assertRaisesRegex(Invalid, "stdout_contain"):
+            check_proof("execution",
+                        {"command": ["pytest"],
+                         "expect": {"exit_code": 0, "stdout_contain": "ok"}}, None)
+
+    def test_a_tolerance_beside_a_value_is_allowed(self):
+        check_proof("execution",
+                    {"command": ["pytest"], "expect": {"value": 3.2, "tolerance": 0.1}}, None)
+
+    def test_an_expected_value_that_is_not_finite_is_refused(self):
+        with self.assertRaisesRegex(Invalid, "finite"):
+            check_proof("execution",
+                        {"command": ["pytest"],
+                         "expect": {"value": float("nan"), "tolerance": 0.1}}, None)
+
+    def test_a_tolerance_that_is_not_finite_is_refused(self):
+        with self.assertRaisesRegex(Invalid, "finite"):
+            check_proof("execution",
+                        {"command": ["pytest"],
+                         "expect": {"value": 3.2, "tolerance": float("inf")}}, None)
+
     def test_a_citation_proof_needs_a_quote(self):
         with self.assertRaisesRegex(Invalid, "quote"):
             check_proof("citation", {"source": "https://example.org", "read_on": "2026-08-17"}, 90)

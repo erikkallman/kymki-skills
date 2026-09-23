@@ -100,6 +100,76 @@ class OneOperation(RecordCase):
             self.record(relevance={"hypothesis": self.hid, "direction": "sort of"})
 
 
+class OneClaimIsOneAssertion(RecordCase):
+    """A quantity's body carries numbers and no subject.
+
+    Two measurements of different things shared an id, merged into one row,
+    merged their Canonical Names onto it, and dropped the second one's
+    Falsifier and Restatement. Append-only means none of that can be undone.
+    """
+
+    def measurement(self, names, value=4.1, restatement=None, falsifier=None, agent="agent-1"):
+        return self.record(
+            body={"value": value, "unit": "s", "tolerance": 0.05},
+            form="quantity",
+            names=list(names),
+            restatement=restatement or "It takes %s seconds." % value,
+            falsifier=falsifier or "the last row falls outside the tolerance",
+            agent=agent,
+            token=self.led.search("seed", agent=agent, session="s1")["token"],
+        )
+
+    def test_the_same_numbers_about_different_subjects_are_different_claims(self):
+        first = self.measurement(["solver-a"], restatement="Solver A takes 4.1 seconds.")
+        second = self.measurement(["solver-b"], restatement="Solver B takes 4.1 seconds.")
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.led.count("claims"), 2)
+
+    def test_names_do_not_merge_across_subjects(self):
+        first = self.measurement(["solver-a"], restatement="Solver A takes 4.1 seconds.")
+        self.measurement(["solver-b"], restatement="Solver B takes 4.1 seconds.")
+        self.assertEqual(self.led.names_of(first), ["solver-a"])
+
+    def test_the_same_numbers_about_the_same_subject_are_one_claim(self):
+        first = self.measurement(["solver-a"])
+        second = self.measurement(["solver-a"], agent="agent-2")
+        self.assertEqual(first, second)
+        self.assertEqual(self.led.count("claims"), 1)
+
+    def test_the_order_of_the_names_does_not_matter(self):
+        first = self.measurement(["solver-a", "case-c"])
+        second = self.measurement(["case-c", "solver-a"])
+        self.assertEqual(first, second)
+
+    def test_a_prose_claim_still_dedupes(self):
+        first = self.record()
+        second = self.record(agent="agent-2")
+        self.assertEqual(first, second)
+
+    def test_a_disagreeing_falsifier_is_refused_rather_than_dropped(self):
+        self.measurement(["solver-a"])
+        with self.assertRaisesRegex(Invalid, "falsifier"):
+            self.measurement(["solver-a"], falsifier="something else entirely")
+
+    def test_a_disagreeing_restatement_is_refused_rather_than_dropped(self):
+        self.measurement(["solver-a"])
+        with self.assertRaisesRegex(Invalid, "restatement"):
+            self.measurement(["solver-a"], restatement="Something else entirely.")
+
+    def test_the_refusal_writes_nothing_new(self):
+        self.measurement(["solver-a"])
+        with self.assertRaises(Invalid):
+            self.measurement(["solver-a"], falsifier="something else entirely")
+        self.assertEqual(self.led.count("claims"), 1)
+        self.assertEqual(self.led.count("proofs"), 1)
+
+    def test_writing_the_identical_claim_twice_is_still_free(self):
+        first = self.measurement(["solver-a"])
+        second = self.measurement(["solver-a"], agent="agent-2")
+        self.assertEqual(first, second)
+        self.assertEqual(self.led.count("claims"), 1)
+
+
 class ManyAtOnce(RecordCase):
     """One transaction for a batch, instead of one process per Claim.
 

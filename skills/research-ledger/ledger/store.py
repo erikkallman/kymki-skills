@@ -405,8 +405,20 @@ def _digest(prefix: str, text: str) -> str:
     return "%s_%s" % (prefix, hashlib.sha256(text.encode("utf-8")).hexdigest()[:ID_LENGTH])
 
 
-def claim_id(form: str, body) -> str:
-    return _digest("c", "%s\n%s" % (form, canonical(form, body)))
+def claim_id(form: str, body, names=()) -> str:
+    """What makes two writings the same Claim.
+
+    The body alone is not enough. A quantity's body carries numbers and no
+    subject, so two measurements of different things hashed alike, merged into
+    one row, and merged their Canonical Names onto it. The Names say what the
+    Claim is about, so they belong in its identity.
+
+    This narrows ADR 0003. Splitting two Claims that are really one is a visible
+    duplicate the search gate exists to catch. Merging two Claims that are
+    really two is silent, and append-only makes it permanent.
+    """
+    subject = "\n".join(sorted(str(name) for name in names))
+    return _digest("c", "%s\n%s\n%s" % (form, canonical(form, body), subject))
 
 
 def hypothesis_id(statement: str) -> str:
@@ -834,6 +846,30 @@ class Ledger(Projections):
         return [ready["claim"] for ready in prepared]
 
     @staticmethod
+    def _refuse_a_quiet_overwrite(conn, ready: dict) -> None:
+        """Say so when a second write disagrees with the Claim already there.
+
+        The insert ignores a conflict, which kept a retry free and also threw
+        away a second writer's Falsifier and Restatement without a word. Same
+        values stay free. Different values are refused, with the difference in
+        the message.
+        """
+        held = conn.execute(
+            "SELECT falsifier, restatement FROM claims WHERE id = ?", (ready["claim"],)
+        ).fetchone()
+        if held is None:
+            return
+        for field in ("falsifier", "restatement"):
+            mine = ready.get(field)
+            theirs = held[field]
+            if mine is not None and theirs is not None and mine != theirs:
+                raise Invalid(
+                    "claim %s already holds the %s %r, and yours says %r; "
+                    "reword one of them or write a separate claim"
+                    % (ready["claim"], field, theirs, mine)
+                )
+
+    @staticmethod
     def _prepare(claim: dict) -> dict:
         """Check one Claim and work out its ids, touching no connection."""
         form = claim["form"]
@@ -852,7 +888,7 @@ class Ledger(Projections):
         check_proof(kind, proof_body, proof.get("horizon_days"))
         check_relevance(relevance.get("direction"))
 
-        identifier = claim_id(form, body)
+        identifier = claim_id(form, body, claim["names"])
         return dict(
             claim,
             claim=identifier,
@@ -867,6 +903,7 @@ class Ledger(Projections):
 
     def _insert(self, conn, ready: dict, agent: str, session: str) -> None:
         self._require_token(conn, ready["token"], agent)
+        self._refuse_a_quiet_overwrite(conn, ready)
         if conn.execute(
             "SELECT 1 FROM hypotheses WHERE id = ?", (ready["hypothesis"],)
         ).fetchone() is None:

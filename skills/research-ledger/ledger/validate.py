@@ -8,6 +8,8 @@ Readbacks. See docs/adr/0011.
 
 from __future__ import annotations
 
+import math
+
 FORMS = ("prose", "quantity", "relation")
 PROOF_KINDS = ("execution", "derivation", "citation", "measurement")
 DIRECTIONS = ("supports", "refutes", "neutral")
@@ -27,7 +29,10 @@ def _text(value) -> bool:
 
 
 def _number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    """A real number. A bool is not one, and neither is NaN or an infinity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return math.isfinite(value)
 
 
 def check_claim(form, body, falsifier, names, restatement=None) -> None:
@@ -96,8 +101,19 @@ def check_proof(kind, body, horizon_days) -> None:
             raise Invalid(
                 "an expect block needs one of %s" % ", ".join(EXPECTATIONS)
             )
-        if "value" in expect and not _number(expect.get("tolerance")):
-            raise Invalid("an expected value needs a tolerance")
+        # A key the runner does not read is a check nobody performs, and the
+        # Proof passes while its author believes it was tested.
+        unknown = sorted(set(expect) - set(EXPECTATIONS) - {"tolerance"})
+        if unknown:
+            raise Invalid(
+                "an expect block holds %s, which nothing checks; it takes %s"
+                % (", ".join(unknown), ", ".join(EXPECTATIONS))
+            )
+        if "value" in expect:
+            if not _number(expect["value"]):
+                raise Invalid("an expected value must be a finite number")
+            if not _number(expect.get("tolerance")):
+                raise Invalid("an expected value needs a finite tolerance")
         return
 
     if kind == "citation":

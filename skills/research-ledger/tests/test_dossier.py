@@ -160,6 +160,77 @@ class Sections(DossierCase):
         self.assertIsNone(view["readback_due"])
 
 
+class SupportMeansEvidence(DossierCase):
+    """`counts` says what Agents asserted. `evidence` says what stands up.
+
+    The computed state used to read the assertions, so a hypothesis whose only
+    claim was retracted, unrun or failing still reported itself supported.
+    """
+
+    def proved(self, body="the residual falls below 1e-8", direction="supports"):
+        claim = self.claim(body, direction=direction)
+        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
+        return claim
+
+    def test_a_fresh_passing_run_counts(self):
+        self.proved()
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["evidence"]["supports"], 1)
+        self.assertEqual(view["computed_state"], "supported")
+
+    def test_an_unrun_claim_does_not_count(self):
+        self.claim("the residual falls below 1e-8")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["counts"]["supports"], 1)
+        self.assertEqual(view["evidence"]["supports"], 0)
+        self.assertEqual(view["computed_state"], "open")
+
+    def test_a_retracted_claim_does_not_count(self):
+        claim = self.proved()
+        self.led.retract(claim, "withdrawn", "I misread the log", "agent-1", "s1")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["counts"]["supports"], 1)
+        self.assertEqual(view["evidence"]["supports"], 0)
+        self.assertEqual(view["computed_state"], "open")
+
+    def test_a_claim_whose_only_run_failed_does_not_count(self):
+        claim = self.claim(
+            "the residual falls below 1e-8",
+            proof={"kind": "execution",
+                   "body": {"command": FAILING, "expect": {"exit_code": 0}}},
+        )
+        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["evidence"]["supports"], 0)
+        self.assertEqual(view["computed_state"], "open")
+
+    def test_a_stale_run_stops_counting(self):
+        claim = self.claim(
+            "the paper reports 1e-8",
+            proof={"kind": "citation",
+                   "body": {"source": "https://example.org", "quote": "1e-8",
+                            "read_on": "2026-09-23"},
+                   "horizon_days": 0},
+        )
+        self.led.attest(self.led.proofs_of(claim)[0]["id"], "pass",
+                        agent="agent-1", session="s1", note="page 4")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["evidence"]["supports"], 0)
+
+    def test_refuting_evidence_beats_unproven_support(self):
+        self.claim("the residual falls below 1e-8", direction="supports")
+        self.proved("the memory use doubles", direction="refutes")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["computed_state"], "refuted")
+
+    def test_the_asserted_counts_still_report_what_agents_claimed(self):
+        self.claim("the residual falls below 1e-8")
+        self.claim("the memory use doubles", direction="refutes")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["counts"], {"supports": 1, "refutes": 1,
+                                          "neutral": 0, "disputed": 0})
+
+
 class Contradictions(DossierCase):
     def test_a_declared_contradiction_is_a_fact(self):
         first = self.claim("the residual falls below 1e-8")
