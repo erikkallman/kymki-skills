@@ -13,7 +13,16 @@ import math
 FORMS = ("prose", "quantity", "relation")
 PROOF_KINDS = ("execution", "derivation", "citation", "measurement")
 DIRECTIONS = ("supports", "refutes", "neutral")
-EXPECTATIONS = ("exit_code", "stdout_contains", "value")
+EXPECTATIONS = ("exit_code", "stdout_contains", "value", "at_least", "at_most")
+
+#: Where a Proof can tell the store to look for its number. Real output is
+#: labelled rather than bare, so `after` matters as much as `json`.
+READS = ("json", "after")
+
+#: What the runner reads out of an execution Proof's body. A key outside this
+#: set is a setting nobody applies: `input` for `inputs` meant the Artifacts
+#: were never pinned, and the Run passed without a word.
+BODY_KEYS = ("command", "expect", "inputs", "tools", "timeout_seconds", "read")
 
 
 class Invalid(Exception):
@@ -89,6 +98,13 @@ def check_proof(kind, body, horizon_days) -> None:
         raise Invalid("a proof body must be a mapping, not %s" % type(body).__name__)
 
     if kind == "execution":
+        unknown = sorted(set(body) - set(BODY_KEYS))
+        if unknown:
+            raise Invalid(
+                "an execution proof body holds %s, which nothing reads; it takes %s"
+                % (", ".join(unknown), ", ".join(BODY_KEYS))
+            )
+        _check_read(body.get("read"))
         command = body.get("command")
         if not command:
             raise Invalid("an execution proof needs a command")
@@ -114,6 +130,9 @@ def check_proof(kind, body, horizon_days) -> None:
                 raise Invalid("an expected value must be a finite number")
             if not _number(expect.get("tolerance")):
                 raise Invalid("an expected value needs a finite tolerance")
+        for bound in ("at_least", "at_most"):
+            if bound in expect and not _number(expect[bound]):
+                raise Invalid("%s must be a finite number" % bound)
         return
 
     if kind == "citation":
@@ -140,6 +159,21 @@ def check_proof(kind, body, horizon_days) -> None:
         raise Invalid("a measurement needs the procedure that produced it")
     if not _text(body.get("observed_at")):
         raise Invalid("a measurement needs the time it was observed_at")
+
+
+def _check_read(read) -> None:
+    """Where to find the number, if the Proof says."""
+    if read is None:
+        return
+    if not isinstance(read, dict):
+        raise Invalid("read must be a mapping, not %s" % type(read).__name__)
+    named = [key for key in read if key in READS]
+    if not named:
+        raise Invalid("read takes one of %s" % ", ".join(READS))
+    if len(named) > 1 or len(read) > len(named):
+        raise Invalid("read names one place to look, and holds %s" % ", ".join(sorted(read)))
+    if not _text(read[named[0]]):
+        raise Invalid("read %s needs a name to look for" % named[0])
 
 
 def check_relevance(direction) -> None:

@@ -619,3 +619,97 @@ a schema error. It now checks the Claim and the Hypothesis and names whichever i
 missing.
 
 `declare_contradiction` let a Claim contradict itself. It refuses now.
+
+## Stage 18: the store holds the comparison
+
+A real store of 93 Claims, copied from a private research project,
+settles how this has to work. Of its 98 execution Proofs, 70 check an exit code
+and 28 check a value with a tolerance. None use `stdout_contains`.
+
+Those 70 are the problem stated in numbers. One of them runs a script that
+searches arXiv three times, adds the results, prints `entries across three
+phrasings: 0`, and then compares with `[ "$total" -eq 0 ]`. The store records
+that a script exited zero. It does not record that the number was zero, or that
+zero was the bar. The comparison an execution Proof exists to hold lives in a
+shell script instead.
+
+The printed line is not a bare number, so `_last_number` could not read it even
+if the Proof asked for a value. Real output is labelled, not bare.
+
+**Goal**: a Proof can say where the number is and what must be true of it, and
+the store performs the comparison.
+
+- `read` in the Proof body says where: `{"json": "speedup"}` for a command that
+  prints JSON, or `{"after": "entries across three phrasings:"}` for a command
+  that prints a labelled line. A Proof with no `read` falls back to the backward
+  scan.
+- `expect` gains `at_least` and `at_most`. `value` with `tolerance` stays.
+
+**This is additive, not a replacement.** Proofs are append-only and 28 Proofs in
+that store already expect a value with no `read`. Their bodies cannot be
+rewritten, so the scan stays as the fallback. I told the owner it would replace
+the scan, and that was wrong.
+
+**The same hole sits one level up.** `expect` refuses a key it does not read.
+The body does not. Write `input` instead of `inputs` and the Artifacts are never
+pinned, the Run passes, and nothing says a word. The body now refuses an unknown
+key too.
+
+**Success Criteria**: the arXiv check above can be written so the store holds the
+number and the bar, and every Proof in the copied real store still behaves as it
+did.
+**Tests**: `at_least` and `at_most` pass and fail on both sides; a non-finite
+bound is refused; an unknown body key is refused, `input` for `inputs` named in
+the message; `read` by JSON field, including a nested one; `read` after a label;
+a missing field, unparsable output, and an absent label each read inconclusive
+rather than passing; a Proof with no `read` still uses the scan; a named field
+beats the trailing number that the scan would have taken; the note records what
+was compared; the copied real store replays with no change in verdicts.
+**Status**: Not Started
+
+## Stage 19: the fingerprint measures the reader, not the Run
+
+Found by checking Stage 18 against the real store, not by any test here. Of its
+210 Runs, 176 read **stale** for one reason: "the environment moved since this
+run". Reading one of its stored records beside a fresh recompute says why.
+
+| key | stored when the Run happened | recomputed on reading |
+| --- | --- | --- |
+| `python` | 3.10.2 | 3.12.12 |
+| `machine` | arm64 | x86_64 |
+| `platform` | Darwin 22.6.0 | Darwin 22.6.0 |
+| `commit` | 8c12dea | dc93528 |
+
+Three of the four differ, on one laptop, and two of the three are about the
+process doing the reading rather than the Run.
+
+**`python` is the reader's interpreter.** A command runs as a subprocess with its
+own interpreter, so the version of python that opens the store has nothing to do
+with whether that command still passes. Read a store with a different python and
+every execution Run goes Stale.
+
+**`machine` is the interpreter's architecture, not the machine's.** The 3.10.2
+that wrote those Runs was a native arm64 build. The conda 3.12 that read them is
+an x86_64 build under Rosetta. Same laptop, two answers.
+
+**`commit` is right in principle and now largely redundant.** ADR 0014 pins every
+file a command names, which is the sharper signal. Leaving the commit in means a
+commit touching an unrelated file marks every Run in the store Stale.
+
+A signal that fires on everything is a signal nobody reads, and Stale is how this
+store says "check this again". At 176 of 210 it says nothing.
+
+**Goal**: a Run goes Stale for a reason about that Run.
+**Success Criteria**: opening a store with a different interpreter, or under
+Rosetta, or after an unrelated commit, leaves a Run fresh. Changing a file the
+command names still makes it Stale.
+**Tests**: a fingerprint does not move when the reading interpreter changes;
+it does not move when an unrelated file in the repository changes; it moves when
+a file the command names changes; and one test asserts what the record holds, so
+the next person adding a key has to say why it belongs.
+
+**Known cost, to decide before building**: any change to the fingerprint's shape
+invalidates every Run written under the old shape. Those 176 are already Stale,
+so the real store loses nothing. A store that is currently fresh would go Stale
+once, and then stay meaningful.
+**Status**: Not Started

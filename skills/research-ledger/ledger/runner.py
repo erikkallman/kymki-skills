@@ -6,11 +6,16 @@ See docs/adr/0007.
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import shlex
 import subprocess
 
 from ledger.validate import EXPECTATIONS
+
+#: A number as a command prints one, including scientific notation.
+NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 DEFAULT_TIMEOUT = 600
 
@@ -62,7 +67,54 @@ def _last_number(stdout: str):
     return None
 
 
-def verdict_for(expect: dict, result: dict):
+def read_number(stdout: str, read: dict = None):
+    """Find the one number a Proof asked for, or nothing.
+
+    With no instruction this scans backward for a line that is a number on its
+    own, which is how every Proof written before this worked. Those Proofs are
+    append-only, so the scan stays.
+
+    `{"json": "a.b"}` reads a named field out of JSON output. `{"after": "total:"}`
+    reads the number that follows a label, on that label's own line, because a
+    real check prints `entries across three phrasings: 0` rather than a bare
+    number.
+    """
+    if not read:
+        return _last_number(stdout)
+
+    if "json" in read:
+        try:
+            found = json.loads(stdout)
+        except ValueError:
+            return None
+        for step in str(read["json"]).split("."):
+            if not isinstance(found, dict) or step not in found:
+                return None
+            found = found[step]
+        if isinstance(found, bool) or not isinstance(found, (int, float)):
+            return None
+        return float(found)
+
+    label = str(read["after"])
+    at = stdout.find(label)
+    if at < 0:
+        return None
+    # That label's own line. Reaching onto the next line would pick up a number
+    # the author never offered.
+    rest = stdout[at + len(label):].split("\n", 1)[0]
+    match = NUMBER.search(rest)
+    return float(match.group()) if match else None
+
+
+def _where(read: dict) -> str:
+    if not read:
+        return "as a line of its own"
+    if "json" in read:
+        return "in the JSON field %r" % read["json"]
+    return "after %r" % read["after"]
+
+
+def verdict_for(expect: dict, result: dict, read: dict = None):
     """Judge one result against one expectation.
 
     Every stated expectation has to hold. A command that could not run at all
@@ -93,19 +145,29 @@ def verdict_for(expect: dict, result: dict):
             return "fail", "the output does not contain %r" % expect["stdout_contains"]
         notes.append("output contains %r" % expect["stdout_contains"])
 
-    if "value" in expect:
-        found = _last_number(result["stdout"])
+    wanted = [key for key in ("value", "at_least", "at_most") if key in expect]
+    if wanted:
+        found = read_number(result["stdout"], read)
         if found is None:
-            return "inconclusive", "the output holds no number to compare"
+            return "inconclusive", "the output holds no number %s" % _where(read)
         # NaN compares false against everything, so a distance test against it
         # was false and the Claim passed on a number that is not one.
         if not math.isfinite(found):
             return "inconclusive", "the output gave %s, which is not a finite number" % found
-        distance = abs(found - expect["value"])
-        if distance > expect["tolerance"]:
-            return "fail", "expected %s within %s, got %s" % (
-                expect["value"], expect["tolerance"], found,
-            )
-        notes.append("%s is within %s of %s" % (found, expect["tolerance"], expect["value"]))
+
+        if "value" in expect:
+            if abs(found - expect["value"]) > expect["tolerance"]:
+                return "fail", "expected %s within %s, got %s" % (
+                    expect["value"], expect["tolerance"], found,
+                )
+            notes.append("%s is within %s of %s" % (found, expect["tolerance"], expect["value"]))
+        if "at_least" in expect:
+            if found < expect["at_least"]:
+                return "fail", "expected at least %s, got %s" % (expect["at_least"], found)
+            notes.append("%s is at least %s" % (found, expect["at_least"]))
+        if "at_most" in expect:
+            if found > expect["at_most"]:
+                return "fail", "expected at most %s, got %s" % (expect["at_most"], found)
+            notes.append("%s is at most %s" % (found, expect["at_most"]))
 
     return "pass", "; ".join(notes)

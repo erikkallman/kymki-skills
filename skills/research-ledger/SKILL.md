@@ -218,7 +218,7 @@ follow.
 
 | kind | what it holds | who judges |
 | --- | --- | --- |
-| `execution` | a command, its inputs, and what counts as passing | the store runs it |
+| `execution` | a command, where its number is, and what must be true of it | the store runs it |
 | `derivation` | premises as claim ids, and the steps | you attest |
 | `citation` | source, quote, date read, and a horizon in days | you attest |
 | `measurement` | a procedure and when it was observed | you attest |
@@ -237,6 +237,31 @@ them changes. So edit a script and the proofs over it stop counting, rather than
 passing over code nobody has read. Registering the script as an artifact does
 not do this: the artifact is a copy the store keeps, and the command runs the
 original. It pins the files you name, not what they import.
+
+## Say what must be true, not that a script passed
+
+An `expect` block takes `exit_code`, `stdout_contains`, `value` with
+`tolerance`, `at_least`, and `at_most`. Nothing else: a key the store does not
+read is a check nobody performs.
+
+When your command prints the number, say where it is with `read`:
+
+```json
+{"command": ["./checks/no_reported_state_spread.sh"],
+ "read": {"after": "entries across three phrasings:"},
+ "expect": {"at_most": 0}}
+```
+
+`{"json": "speedup"}` reads a named field from JSON output, and a dotted name
+reaches a nested one. `{"after": "total:"}` reads the number following a label,
+on that label's own line. With no `read` the store scans backward for a line
+that is a number on its own, which is how proofs written before this work.
+
+Do not put the comparison inside your script. A script that works out a number
+and exits non-zero when it is too high leaves the store holding one fact: that
+something exited non-zero. The number is gone and so is the bar. Print the
+number, name where it is, and state the bar. Then the run records `0.0 is at
+most 0`, and a reader six months later knows what was tested.
 
 ## Expensive work makes an Artifact, not a Proof
 

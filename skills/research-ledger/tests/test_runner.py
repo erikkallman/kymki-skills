@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ledger.runner import execute, verdict_for  # noqa: E402
+from ledger.runner import execute, read_number, verdict_for  # noqa: E402
 from ledger.validate import EXPECTATIONS  # noqa: E402
 
 
@@ -49,6 +49,122 @@ class Execute(unittest.TestCase):
 
 def result(exit_code=0, stdout="", stderr="", timed_out=False):
     return {"exit_code": exit_code, "stdout": stdout, "stderr": stderr, "timed_out": timed_out}
+
+
+class ReadingTheNumber(unittest.TestCase):
+    """Real output is labelled, not bare.
+
+    A real check prints `entries across three phrasings: 0` and then compares
+    with `[ "$total" -eq 0 ]`, so the store held the exit code and not the
+    number. The backward scan could not have read that line either.
+    """
+
+    def test_no_instruction_falls_back_to_the_backward_scan(self):
+        self.assertEqual(read_number("warming up\n4.11\n", None), 4.11)
+
+    def test_a_named_json_field(self):
+        self.assertEqual(read_number('{"speedup": 6.72, "runs": 5}', {"json": "speedup"}), 6.72)
+
+    def test_a_nested_json_field(self):
+        found = read_number('{"median": {"seconds": 0.33}}', {"json": "median.seconds"})
+        self.assertEqual(found, 0.33)
+
+    def test_a_json_field_that_is_not_there_reads_nothing(self):
+        self.assertIsNone(read_number('{"speedup": 6.72}', {"json": "ratio"}))
+
+    def test_output_that_is_not_json_reads_nothing(self):
+        self.assertIsNone(read_number("not json at all", {"json": "speedup"}))
+
+    def test_a_json_field_holding_text_reads_nothing(self):
+        self.assertIsNone(read_number('{"speedup": "fast"}', {"json": "speedup"}))
+
+    def test_a_number_after_a_label(self):
+        found = read_number(
+            "entries across three phrasings: 0\n",
+            {"after": "entries across three phrasings:"},
+        )
+        self.assertEqual(found, 0.0)
+
+    def test_a_negative_number_after_a_label(self):
+        self.assertEqual(read_number("drift: -1.5 s\n", {"after": "drift:"}), -1.5)
+
+    def test_a_number_in_scientific_notation_after_a_label(self):
+        self.assertEqual(read_number("residual: 1.69e-10\n", {"after": "residual:"}), 1.69e-10)
+
+    def test_a_label_that_is_not_there_reads_nothing(self):
+        self.assertIsNone(read_number("nothing like it\n", {"after": "residual:"}))
+
+    def test_a_label_with_no_number_after_it_reads_nothing(self):
+        self.assertIsNone(read_number("residual: none found\n", {"after": "residual:"}))
+
+    def test_the_first_matching_label_wins(self):
+        found = read_number("residual: 1.0\nresidual: 2.0\n", {"after": "residual:"})
+        self.assertEqual(found, 1.0)
+
+    def test_a_named_field_beats_the_number_the_scan_would_take(self):
+        """The case the scan gets wrong: a summary that ends in another number."""
+        printed = '{"speedup": 6.72}\n800\n'
+        self.assertEqual(read_number(printed, None), 800.0)
+        printed = '{"speedup": 6.72, "claims": 800}'
+        self.assertEqual(read_number(printed, {"json": "speedup"}), 6.72)
+
+
+class Thresholds(unittest.TestCase):
+    def test_at_least_passes_above_the_bar(self):
+        verdict, note = verdict_for({"at_least": 5}, result(stdout="6.72"))
+        self.assertEqual(verdict, "pass")
+        self.assertIn("6.72", note)
+
+    def test_at_least_passes_on_the_bar(self):
+        verdict, _ = verdict_for({"at_least": 5}, result(stdout="5"))
+        self.assertEqual(verdict, "pass")
+
+    def test_at_least_fails_below_the_bar(self):
+        verdict, note = verdict_for({"at_least": 5}, result(stdout="1.02"))
+        self.assertEqual(verdict, "fail")
+        self.assertIn("1.02", note)
+
+    def test_at_most_passes_below_the_bar(self):
+        verdict, _ = verdict_for({"at_most": 0}, result(stdout="0"))
+        self.assertEqual(verdict, "pass")
+
+    def test_at_most_fails_above_the_bar(self):
+        verdict, _ = verdict_for({"at_most": 0}, result(stdout="3"))
+        self.assertEqual(verdict, "fail")
+
+    def test_the_real_check_can_hold_its_own_comparison(self):
+        """What the arXiv check smuggled into a shell test."""
+        printed = "entries across three phrasings: 0\n"
+        verdict, note = verdict_for(
+            {"at_most": 0}, result(stdout=printed),
+            read={"after": "entries across three phrasings:"},
+        )
+        self.assertEqual(verdict, "pass")
+        self.assertIn("at most 0", note)
+
+    def test_the_same_check_fails_when_the_count_rises(self):
+        printed = "entries across three phrasings: 4\n"
+        verdict, _ = verdict_for(
+            {"at_most": 0}, result(stdout=printed),
+            read={"after": "entries across three phrasings:"},
+        )
+        self.assertEqual(verdict, "fail")
+
+    def test_a_missing_number_is_inconclusive_and_not_a_pass(self):
+        verdict, note = verdict_for(
+            {"at_most": 0}, result(stdout="the search broke"),
+            read={"after": "entries across three phrasings:"},
+        )
+        self.assertEqual(verdict, "inconclusive")
+        self.assertIn("entries across three phrasings:", note)
+
+    def test_a_threshold_and_an_exit_code_must_both_hold(self):
+        verdict, _ = verdict_for({"exit_code": 0, "at_least": 5}, result(exit_code=1, stdout="9"))
+        self.assertEqual(verdict, "fail")
+
+    def test_nan_does_not_clear_a_threshold(self):
+        verdict, _ = verdict_for({"at_least": 5}, result(stdout="nan"))
+        self.assertEqual(verdict, "inconclusive")
 
 
 class Verdicts(unittest.TestCase):
@@ -113,7 +229,12 @@ class Verdicts(unittest.TestCase):
         self.assertIn("stdout_contain", note)
 
     def test_the_known_expectations_are_one_list(self):
-        self.assertEqual(set(EXPECTATIONS), {"exit_code", "stdout_contains", "value"})
+        """The validator and the runner read the same list, or a proof passes a
+        check the other one refuses."""
+        self.assertEqual(
+            set(EXPECTATIONS),
+            {"exit_code", "stdout_contains", "value", "at_least", "at_most"},
+        )
 
     def test_a_result_of_nan_is_not_a_pass(self):
         """NaN compares false against everything, so `distance > tolerance`

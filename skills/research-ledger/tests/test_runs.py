@@ -355,6 +355,80 @@ class PinnedCode(RunCase):
         self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
 
 
+class TheStoreHoldsTheComparison(RunCase):
+    """The pattern a real store showed, written so the store keeps the number.
+
+    A real check searched arXiv three times, printed `entries across three
+    phrasings: 0`, and compared with `[ "$total" -eq 0 ]`. The store recorded an
+    exit code. It did not record the count or the bar.
+    """
+
+    def counter(self, count, name="count.sh"):
+        path = Path(self.dir.name) / name
+        path.write_text(
+            "#!/bin/sh\n"
+            "echo \"entries across three phrasings: %d\"\n"
+            "[ %d -eq 0 ]\n" % (count, count)
+        )
+        path.chmod(0o755)
+        return path
+
+    def labelled(self, script, expect):
+        return {
+            "kind": "execution",
+            "body": {
+                "command": [str(script)],
+                "read": {"after": "entries across three phrasings:"},
+                "expect": expect,
+            },
+        }
+
+    def test_the_run_records_the_number_and_the_bar(self):
+        proof = self.record(self.labelled(self.counter(0), {"at_most": 0}))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "pass")
+        self.assertIn("0.0 is at most 0", run["note"])
+
+    def test_it_fails_when_the_count_rises(self):
+        proof = self.record(self.labelled(self.counter(4), {"at_most": 0}))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "fail")
+        self.assertIn("got 4.0", run["note"])
+
+    def test_the_exit_code_alone_records_nothing_about_the_number(self):
+        """The old shape, kept working, and this is what it costs."""
+        proof = self.record(
+            {"kind": "execution",
+             "body": {"command": [str(self.counter(0))], "expect": {"exit_code": 0}}}
+        )
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "pass")
+        self.assertNotIn("at most", run["note"])
+        self.assertNotIn("0.0", run["note"])
+
+    def test_a_json_field_survives_a_trailing_number(self):
+        path = Path(self.dir.name) / "report.sh"
+        path.write_text('#!/bin/sh\necho \'{"speedup": 6.72, "claims": 800}\'\n')
+        path.chmod(0o755)
+        proof = self.record(
+            {"kind": "execution",
+             "body": {"command": [str(path)], "read": {"json": "speedup"},
+                      "expect": {"at_least": 5}}}
+        )
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "pass")
+        self.assertIn("6.72 is at least 5", run["note"])
+
+    def test_a_broken_script_reads_inconclusive_and_not_a_pass(self):
+        path = Path(self.dir.name) / "broken.sh"
+        path.write_text("#!/bin/sh\necho 'the search broke'\n")
+        path.chmod(0o755)
+        proof = self.record(self.labelled(path, {"at_most": 0}))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(run["verdict"], "inconclusive")
+        self.assertIn("entries across three phrasings:", run["note"])
+
+
 class Observe(RunCase):
     """One call for a proved Claim, instead of record and then run.
 

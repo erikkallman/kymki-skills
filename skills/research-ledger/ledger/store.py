@@ -1325,7 +1325,7 @@ class Ledger(Projections):
                 note = "input %s is purged or missing" % ", ".join(unusable)
             else:
                 result = execute(body["command"], cwd=work_dir, timeout=timeout)
-                verdict, note = verdict_for(body["expect"], result)
+                verdict, note = verdict_for(body["expect"], result, body.get("read"))
 
             output = None
             if result is not None and result["stdout"]:

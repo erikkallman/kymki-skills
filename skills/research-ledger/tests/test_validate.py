@@ -198,6 +198,52 @@ class ProofStructure(unittest.TestCase):
                         {"command": ["pytest"],
                          "expect": {"value": 3.2, "tolerance": float("inf")}}, None)
 
+    def test_a_threshold_is_an_expectation(self):
+        check_proof("execution", {"command": ["./check.sh"], "expect": {"at_least": 5}}, None)
+        check_proof("execution", {"command": ["./check.sh"], "expect": {"at_most": 0}}, None)
+
+    def test_a_threshold_must_be_a_finite_number(self):
+        with self.assertRaisesRegex(Invalid, "finite"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"at_least": "five"}}, None)
+        with self.assertRaisesRegex(Invalid, "finite"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"at_most": float("inf")}}, None)
+
+    def test_an_unknown_body_key_is_refused(self):
+        """`input` for `inputs` meant the artifacts were never pinned, silently."""
+        with self.assertRaisesRegex(Invalid, "input"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"exit_code": 0},
+                         "input": ["sha256:" + "a" * 64]}, None)
+
+    def test_the_body_keys_the_runner_reads_are_allowed(self):
+        check_proof(
+            "execution",
+            {"command": ["./check.sh"], "expect": {"at_most": 0},
+             "inputs": ["sha256:" + "a" * 64], "tools": ["python3"],
+             "timeout_seconds": 60, "read": {"after": "total:"}},
+            None,
+        )
+
+    def test_a_read_instruction_needs_a_known_kind(self):
+        with self.assertRaisesRegex(Invalid, "json"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"at_most": 0},
+                         "read": {"grep": "total"}}, None)
+
+    def test_a_read_instruction_names_one_place(self):
+        with self.assertRaisesRegex(Invalid, "one"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"at_most": 0},
+                         "read": {"json": "a", "after": "b"}}, None)
+
+    def test_a_read_instruction_needs_a_non_empty_name(self):
+        with self.assertRaisesRegex(Invalid, "read"):
+            check_proof("execution",
+                        {"command": ["./check.sh"], "expect": {"at_most": 0},
+                         "read": {"json": "  "}}, None)
+
     def test_a_citation_proof_needs_a_quote(self):
         with self.assertRaisesRegex(Invalid, "quote"):
             check_proof("citation", {"source": "https://example.org", "read_on": "2026-08-17"}, 90)
