@@ -1056,6 +1056,12 @@ class Ledger(Projections):
     def add_relevance(
         self, claim: str, hypothesis: str, direction: str, agent: str, session: str
     ) -> None:
+        check_relevance(direction)
+        for table, identifier in (("claims", claim), ("hypotheses", hypothesis)):
+            if self._conn.execute(
+                "SELECT 1 FROM %s WHERE id = ?" % table, (identifier,)
+            ).fetchone() is None:
+                raise LedgerError("no %s %r in this ledger" % (table[:-1], identifier))
         with self._write() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO relevances"
@@ -1108,6 +1114,15 @@ class Ledger(Projections):
             "ORDER BY l.seq DESC LIMIT 1" % STAMP,
             (resource,),
         ).fetchone()
+
+    def live_leases(self):
+        """Every Lease still held, across the store. The mirror of the next one."""
+        return list(
+            self._conn.execute(
+                "SELECT l.* FROM leases l LEFT JOIN lease_releases r ON r.lease_seq = l.seq "
+                "WHERE r.lease_seq IS NULL AND l.expires_at > %s ORDER BY l.seq" % STAMP
+            )
+        )
 
     def abandoned_leases(self):
         return list(
@@ -1176,6 +1191,13 @@ class Ledger(Projections):
 
     def declare_contradiction(self, claim_a: str, claim_b: str, reason: str,
                               agent: str, session: str) -> int:
+        if claim_a == claim_b:
+            raise LedgerError("a claim cannot contradict itself")
+        for identifier in (claim_a, claim_b):
+            if self._conn.execute(
+                "SELECT 1 FROM claims WHERE id = ?", (identifier,)
+            ).fetchone() is None:
+                raise LedgerError("no claim %r in this ledger" % identifier)
         with self._write() as conn:
             cursor = conn.execute(
                 "INSERT INTO contradictions"
@@ -1216,6 +1238,12 @@ class Ledger(Projections):
             return cursor.lastrowid
 
     def retract_merge(self, merge_seq: int, reason: str, agent: str) -> None:
+        if not reason or not reason.strip():
+            raise Invalid("say why the merge was wrong, or the record teaches nobody")
+        if self._conn.execute(
+            "SELECT 1 FROM merges WHERE seq = ?", (merge_seq,)
+        ).fetchone() is None:
+            raise LedgerError("no merge %s in this ledger" % merge_seq)
         with self._write() as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO merge_retractions"

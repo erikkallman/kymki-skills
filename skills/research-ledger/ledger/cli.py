@@ -250,7 +250,140 @@ def command_purge(led, args):
 
 
 def command_merge(led, args):
-    return {"merge": led.merge(args.alias, args.survivor, args.reason, args.agent, args.session)}
+    if args.retract is not None:
+        led.retract_merge(args.retract, args.reason, args.agent)
+        return {"merge": args.retract, "state": "retracted"}
+    if not args.alias or not args.survivor:
+        raise Invalid("name the alias and the surviving name, or pass --retract")
+    if not args.reason:
+        raise Invalid("say why the two names mean one thing")
+    return {"merge": led.merge(args.alias, args.survivor, args.reason,
+                               args.agent, args.session)}
+
+
+def command_bears(led, args):
+    """Attach an existing claim to another hypothesis.
+
+    `record` sets one hypothesis per claim. Without this an agent that measured
+    something bearing on an older hypothesis had nowhere to put the connection,
+    which happened during the experiment in RESULT.md.
+    """
+    led.add_relevance(args.claim, args.hypothesis, args.direction, args.agent, args.session)
+    return {"claim": args.claim, "hypothesis": args.hypothesis, "direction": args.direction}
+
+
+def command_rephrase(led, args):
+    parent = args.parent
+    if parent is None:
+        held = led.phrasings(args.claim)
+        if not held:
+            raise LedgerError("no claim %s in this ledger" % args.claim)
+        parent = held[-1]["seq"]
+    seq = led.add_phrasing(args.claim, args.body, parent, args.agent, args.session, args.reason)
+    return {"claim": args.claim, "phrasing": seq}
+
+
+def command_contradict(led, args):
+    return {
+        "contradiction": led.declare_contradiction(
+            args.claim, args.other, args.reason, args.agent, args.session
+        )
+    }
+
+
+def command_supersede(led, args):
+    return {
+        "supersession": led.supersede(
+            args.claim, args.replaces, args.agent, args.session, args.reason
+        )
+    }
+
+
+def command_leases(led, args):
+    """Who holds what, and who died holding it.
+
+    An expired lease nobody released is the record of an agent that stopped
+    mid-run, and the work it held is free again.
+    """
+    return {"live": plain(led.live_leases()), "abandoned": plain(led.abandoned_leases())}
+
+
+def command_show(led, args):
+    """Read one record, whatever kind it is.
+
+    The id says which kind: `c_` a claim, `p_` a proof, `h_` a hypothesis,
+    `sha256:` an artifact, and a number a run. One command rather than five,
+    because an agent holds a smaller protocol that way.
+    """
+    given = args.id
+    if given.startswith("c_"):
+        row = led.claim_row(given)
+        if row is None:
+            raise LedgerError("no claim %s in this ledger" % given)
+        return {
+            "kind": "claim",
+            "claim": given,
+            "subject": plain(row),
+            "body": led.reads_as(given),
+            "stated": led.current_phrasing(given),
+            "names": led.names_of(given),
+            "grade": led.grade(given),
+            "state": led.claim_state(given),
+            "phrasings": plain(led.phrasings(given)),
+            "proofs": plain(led.proofs_of(given)),
+            "relevances": plain(led.relevances_of(given)),
+        }
+    if given.startswith("p_"):
+        row = led.proof(given)
+        if row is None:
+            raise LedgerError("no proof %s in this ledger" % given)
+        return {
+            "kind": "proof",
+            "proof": given,
+            "claim": row["claim_id"],
+            "subject": plain(row),
+            "runs": plain(led.runs(given)),
+        }
+    if given.startswith("h_"):
+        row = led.hypothesis_row(given)
+        if row is None:
+            raise LedgerError("no hypothesis %s in this ledger" % given)
+        return {
+            "kind": "hypothesis",
+            "hypothesis": given,
+            "subject": plain(row),
+            "state": led.status(given)["status"],
+        }
+    if given.startswith("sha256:"):
+        row = led.artifact(given)
+        if row is None:
+            raise LedgerError("no artifact %s in this ledger" % given)
+        return {
+            "kind": "artifact",
+            "artifact": given,
+            "subject": plain(row),
+            "state": led.artifact_state(given),
+            "matches_hash": led.rehash(given),
+        }
+    if given.isdigit():
+        row = led.run_row(int(given))
+        if row is None:
+            raise LedgerError("no run %s in this ledger" % given)
+        state = led.run_state(int(given))
+        answer = {
+            "kind": "run",
+            "run": plain(row),
+            "proof": row["proof_id"],
+            "state": state["state"],
+            "age_days": state["age_days"],
+        }
+        if state["reason"]:
+            answer["reason"] = state["reason"]
+        return answer
+    raise LedgerError(
+        "cannot place %r: a claim starts c_, a proof p_, a hypothesis h_, "
+        "an artifact sha256:, and a run is a number" % given
+    )
 
 
 def command_grade(led, args):
@@ -391,10 +524,47 @@ def build_parser() -> argparse.ArgumentParser:
     purge.set_defaults(run=command_purge)
 
     merge = sub.add_parser("merge")
-    merge.add_argument("alias")
-    merge.add_argument("survivor")
-    merge.add_argument("--reason", required=True)
+    merge.add_argument("alias", nargs="?")
+    merge.add_argument("survivor", nargs="?")
+    merge.add_argument("--reason")
+    merge.add_argument("--retract", type=int,
+                       help="undo the merge with this seq, instead of making one")
     merge.set_defaults(run=command_merge)
+
+    bears = sub.add_parser("bears")
+    bears.add_argument("--claim", required=True)
+    bears.add_argument("--hypothesis", required=True)
+    # No argparse `choices` here on purpose. A choices error prints usage text
+    # to stderr and exits 2, which breaks the rule that every refusal comes back
+    # as JSON an agent can read. The store checks the direction and says so.
+    bears.add_argument("--direction", required=True)
+    bears.set_defaults(run=command_bears)
+
+    rephrase = sub.add_parser("rephrase")
+    rephrase.add_argument("--claim", required=True)
+    rephrase.add_argument("--body", required=True)
+    rephrase.add_argument("--reason", required=True)
+    rephrase.add_argument("--parent", type=int,
+                          help="the phrasing this one follows; the newest by default")
+    rephrase.set_defaults(run=command_rephrase)
+
+    contradict = sub.add_parser("contradict")
+    contradict.add_argument("--claim", required=True)
+    contradict.add_argument("--with", dest="other", required=True)
+    contradict.add_argument("--reason", required=True)
+    contradict.set_defaults(run=command_contradict)
+
+    supersede = sub.add_parser("supersede")
+    supersede.add_argument("--claim", required=True)
+    supersede.add_argument("--replaces", required=True)
+    supersede.add_argument("--reason", required=True)
+    supersede.set_defaults(run=command_supersede)
+
+    show = sub.add_parser("show")
+    show.add_argument("id")
+    show.set_defaults(run=command_show)
+
+    sub.add_parser("leases").set_defaults(run=command_leases)
 
     grade = sub.add_parser("grade")
     grade.add_argument("claim")

@@ -116,12 +116,66 @@ class ShapeCase(unittest.TestCase):
         seen.append(("wake", self.ledger("wake")))
         seen.append(("readback", self.ledger("readback", claim, "--note", "clear")))
 
+        seen.append(("show claim", self.ledger("show", claim)))
+        seen.append(("show proof", self.ledger("show", proof)))
+        seen.append(("show hypothesis", self.ledger("show", hid)))
+        seen.append(("show run", self.ledger("show", str(
+            self.ledger("run", proof)["run"]["seq"]))))
+        seen.append(("leases", self.ledger("leases")))
+
+        second = self.ledger(
+            "hypothesis",
+            "--statement", "the failure is numerical rather than algorithmic",
+            "--falsifier", "the residual falls with a better preconditioner",
+        )["hypothesis"]
+        seen.append(("bears", self.ledger(
+            "bears", "--claim", claim, "--hypothesis", second, "--direction", "refutes",
+        )))
+        seen.append(("rephrase", self.ledger(
+            "rephrase", "--claim", claim, "--reason", "clearer",
+            "--body", "the residual drops under 1e-8 within 200 iterations",
+        )))
+
+        other = self.ledger("search", "the residual stays above 1e-8")
+        later = self.ledger(
+            "record",
+            "--form", "prose", "--body", "the residual stays above 1e-8 at iteration 400",
+            "--falsifier", "the residual falls below 1e-8 by iteration 400",
+            "--name", "solver-a", "--hypothesis", hid, "--direction", "refutes",
+            "--proof-kind", "execution",
+            "--proof-body", json.dumps(
+                {"command": [sys.executable, "-c", "print('ok')"],
+                 "expect": {"exit_code": 0}}),
+            "--token", other["token"],
+        )["claim"]
+        seen.append(("contradict", self.ledger(
+            "contradict", "--claim", claim, "--with", later,
+            "--reason", "both cannot hold at iteration 400",
+        )))
+        seen.append(("supersede", self.ledger(
+            "supersede", "--claim", later, "--replaces", claim,
+            "--reason", "the longer run settles it",
+        )))
+
+        merged = self.ledger("merge", "solverA", "solver-a", "--reason", "one spelling")
+        seen.append(("merge", merged))
+        seen.append(("merge retract", self.ledger(
+            "merge", "--retract", str(merged["merge"]), "--reason", "different solvers",
+        )))
+
+        seen.append(("artifact", self.ledger("artifact", str(self.data_file()))))
+
         state = self.ledger("status", hid)["status"]["seq"]
         seen.append(("status write", self.ledger(
             "status", hid, "--set", "supported", "--parent", state,
             "--reason", "the run passed",
         )))
         return seen
+
+    def data_file(self):
+        path = Path(self.dir.name) / "run7.csv"
+        path.write_text("iteration,seconds\n200,4.11\n")
+        return path
 
     # -- the rule ----------------------------------------------------------
 

@@ -151,6 +151,54 @@ This does not license batching at the end of a session. A claim you plan to
 write later is a claim that may never exist, and that rule has not moved. Batch
 the claims you make together, in the moment you make them.
 
+## Read a record before you act on it
+
+```bash
+python3 -m ledger --db research.db show c_1a2b3c
+```
+
+One command for every kind, and the id says which: `c_` a claim, `p_` a proof,
+`h_` a hypothesis, `sha256:` an artifact, and a bare number a run.
+
+Read a proof before you run it. The command inside is a string somebody else
+wrote, so running it is your decision, the same as a wake check.
+
+Ask a run whether it still holds, and it answers fresh, stale or aged, with the
+reason. Ask an artifact whether it still matches the hash that names it.
+
+## See what somebody left behind
+
+```bash
+python3 -m ledger --db research.db leases
+```
+
+A live lease says who is working. An expired lease nobody released is the record
+of an agent that stopped mid-run, and the work it held is free again.
+
+## Connect and correct
+
+A claim bears on one hypothesis when you record it. Attach it to another when
+you find that it does. The same fact often supports one and refutes another:
+
+```bash
+python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
+  bears --claim c_1a2b3c --hypothesis h_4d5e6f --direction refutes
+```
+
+The rest, each with a reason, because a correction nobody explained is worse
+than the error:
+
+```bash
+... rephrase --claim c_1a2b3c --body "clearer wording" --reason "unreadable"
+... contradict --claim c_1a2b3c --with c_9f8e7d --reason "both cannot hold"
+... supersede --claim c_9f8e7d --replaces c_1a2b3c --reason "tighter bound"
+... merge --retract 4 --reason "different solvers after all"
+```
+
+`rephrase` does not make a second claim, and the earlier wording stays readable.
+`supersede` leaves the old claim readable too, and drops it from the current
+view.
+
 ## What a claim needs
 
 | field | rule |
@@ -273,6 +321,12 @@ to know which command you ran in order to read the answer.
 | `attest` | `run` row |
 | `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
 | `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |
+| `show` | `kind`, the id under its own key, `subject` row, `state`, and what hangs off it |
+| `leases` | `live` list, `abandoned` list |
+| `bears` | `claim` id, `hypothesis` id, `direction` |
+| `rephrase` | `claim` id, `phrasing` seq |
+| `contradict` | `contradiction` seq |
+| `supersede` | `supersession` seq |
 | `list` | `hypotheses` list, `total`, `offset` |
 | `wake` | `wake` list, `ran_checks` |
 | `readback` | `readback` seq |

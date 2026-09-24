@@ -61,6 +61,33 @@ class Projections:
             )
         ]
 
+    def claim_row(self, claim: str):
+        return self._conn.execute("SELECT * FROM claims WHERE id = ?", (claim,)).fetchone()
+
+    def hypothesis_row(self, hypothesis: str):
+        return self._conn.execute(
+            "SELECT * FROM hypotheses WHERE id = ?", (hypothesis,)
+        ).fetchone()
+
+    def relevances_of(self, claim: str):
+        return list(
+            self._conn.execute(
+                "SELECT * FROM relevances WHERE claim_id = ? ORDER BY seq", (claim,)
+            )
+        )
+
+    def claim_state(self, claim: str) -> str:
+        """One word for where a Claim stands.
+
+        Retraction outranks supersession. A withdrawn Claim is withdrawn whether
+        or not something replaced it.
+        """
+        if self.is_retracted(claim):
+            return "retracted"
+        if self.superseded(claim):
+            return "superseded"
+        return "current"
+
     def is_retracted(self, claim: str) -> bool:
         return (
             self._conn.execute(

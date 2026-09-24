@@ -559,3 +559,63 @@ offset returns the rest; the pages do not overlap and together hold everything;
 an offset past the end returns nothing and still reports the truth; a small store
 reports its own size; a cap below one and a negative offset are refused.
 **Status**: Complete. 348 tests pass on 3.12 and 3.9.
+
+## Stage 17: the command line reaches every operation
+
+Nine operations existed only in the Python package, so an Agent working through a
+shell could not reach them. One of them cost information during the experiment:
+the warm run measured something that bore on the first Agent's Hypothesis, and
+`record` sets one Hypothesis per Claim with no command to add a second, so the
+connection existed in the research and never reached the store.
+
+**Goal**: every store operation an Agent needs has a command, without taking the
+surface from twenty commands to twenty-nine.
+
+Five of the nine only read. They fold into one `show`, which dispatches on the
+id it is given: `c_` for a Claim, `p_` for a Proof, `h_` for a Hypothesis,
+`sha256:` for an Artifact, and a number for a Run. That answers `rehash` and
+`run_state` as the state of the thing rather than as their own commands, and it
+closes a separate gap: an Agent could not read a Proof's command before running
+it.
+
+The merge retraction goes on `merge` as a flag, because retracting one is rare
+and it acts on the same thing.
+
+So four new write verbs, one new read, one new listing, and one flag.
+
+| operation | command |
+| --- | --- |
+| `add_relevance` | `bears` |
+| `add_phrasing` | `rephrase` |
+| `declare_contradiction` | `contradict` |
+| `supersede` | `supersede` |
+| `retract_merge` | `merge --retract` |
+| `rehash` | `show <digest>` |
+| `run_state` | `show <run seq>` |
+| `live_lease` | `leases` |
+| `abandoned_leases` | `leases` |
+
+**Success Criteria**: an Agent with only a shell can attach a Claim to a second
+Hypothesis, reword one, declare a contradiction, supersede one, undo a merge,
+read a Proof before running it, ask whether a Run still holds, and see which
+Leases an Agent died holding.
+**Tests**: one per command through the command line, including its refusals;
+`show` answers for each of the five id kinds and refuses an id it cannot place;
+`bears` makes the second Relevance visible in the other Hypothesis's Dossier and
+leaves the first alone; `leases` separates live from abandoned; the shapes test
+walks every new command, so no new key carries two kinds of value.
+**Status**: Complete. 373 tests pass. Twenty-six commands, up from twenty.
+
+Three refusals came back as something an Agent cannot parse, and the causes were
+worth fixing rather than the tests worth relaxing.
+
+An argparse `choices` error prints usage text to stderr and exits 2, so `bears`
+takes its direction as a plain string and the store checks it. Every existing
+command with `choices` or `required` has the same gap, which is recorded here and
+not fixed: it is a change to every parser, not to this stage.
+
+`add_relevance` let a foreign key reject an unknown Hypothesis, which surfaced as
+a schema error. It now checks the Claim and the Hypothesis and names whichever is
+missing.
+
+`declare_contradiction` let a Claim contradict itself. It refuses now.
