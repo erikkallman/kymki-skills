@@ -8,6 +8,7 @@ judged, and that changing your mind is recorded rather than overwritten.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 import sys
 import tempfile
@@ -17,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from ledger.store import Conflict, Ledger  # noqa: E402
+from ledger.store import MIGRATIONS, Conflict, Ledger  # noqa: E402
 from ledger.validate import Invalid  # noqa: E402
 
 
@@ -157,7 +158,29 @@ class MigrationCase(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def test_a_version_one_store_gains_triage_on_open(self):
+    def rewind_to_version_one(self, led):
+        """Undo everything the migrations create, following the migration data.
+
+        Naming the pieces by hand meant this test passed the newest store off as
+        an old one the moment a version was added, so nothing migrated and the
+        test still went green for the wrong reason.
+        """
+        for version in sorted(MIGRATIONS, reverse=True):
+            for statement in MIGRATIONS[version]:
+                made = re.match(
+                    r"\s*CREATE (TABLE|INDEX|TRIGGER) (?:IF NOT EXISTS )?(\w+)",
+                    statement,
+                )
+                if made:
+                    led.connection.execute("DROP %s IF EXISTS %s" % (made.group(1),
+                                                                     made.group(2)))
+        led.connection.execute("DELETE FROM schema_migrations WHERE version > 1")
+        led.connection.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) "
+            "VALUES (1, '2026-01-01T00:00:00.000Z')"
+        )
+
+    def test_a_version_one_store_gains_every_later_change_on_open(self):
         led = Ledger.create(self.path)
         hid = led.add_hypothesis(
             statement="written before triage existed",
@@ -165,23 +188,37 @@ class MigrationCase(unittest.TestCase):
             agent="agent-1",
             session="s1",
         )
-        # Roll the store back to how version 1 left it.
-        led.connection.execute("DROP TRIGGER no_update_triage")
-        led.connection.execute("DROP TRIGGER no_delete_triage")
-        led.connection.execute("DROP TABLE triage")
-        led.connection.execute("DELETE FROM schema_migrations WHERE version = 2")
-        led.connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) "
-            "VALUES (1, '2026-01-01T00:00:00.000Z')"
-        )
+        self.rewind_to_version_one(led)
         led.close()
 
         reopened = Ledger.open(self.path)
         try:
             seq = reopened.triage(hid, "cheap", "decisive", "still works", "a", "s")
             self.assertGreater(seq, 0)
+            names = {
+                row["name"]
+                for row in reopened.connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'"
+                )
+            }
+            self.assertIn("proofs_by_claim", names)
+            self.assertIn("runs_by_proof", names)
         finally:
             reopened.close()
+
+    def test_rewinding_really_removes_what_the_migrations_made(self):
+        """Without this, the test above can pass by never rewinding anything."""
+        led = Ledger.create(self.path)
+        self.rewind_to_version_one(led)
+        tables = {
+            row["name"]
+            for row in led.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type IN ('table', 'index')"
+            )
+        }
+        led.close()
+        self.assertNotIn("triage", tables)
+        self.assertNotIn("proofs_by_claim", tables)
 
 
 if __name__ == "__main__":

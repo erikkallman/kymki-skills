@@ -151,6 +151,43 @@ class Durability(LedgerCase):
         self.assertEqual(mode, 2)
 
 
+class EntryIndexes(LedgerCase):
+    """Entry asks a few questions about every Claim on a Hypothesis.
+
+    Without an index each question scanned a whole table, so entry cost the
+    square of the store rather than its size.
+    """
+
+    WANTED = (
+        "proofs_by_claim", "runs_by_proof", "relevances_by_hypothesis",
+        "retractions_by_claim", "readbacks_by_claim", "supersessions_by_old_claim",
+        "contradictions_by_claim", "merges_by_alias",
+    )
+
+    def test_a_new_store_carries_every_entry_index(self):
+        names = {
+            row["name"]
+            for row in self.led.connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            )
+        }
+        for index in self.WANTED:
+            with self.subTest(index=index):
+                self.assertIn(index, names)
+
+    def test_a_claims_proofs_are_found_by_index(self):
+        plan = self.led.connection.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM proofs WHERE claim_id = 'c_x'"
+        ).fetchall()
+        self.assertIn("proofs_by_claim", " ".join(row["detail"] for row in plan))
+
+    def test_a_proofs_runs_are_found_by_index(self):
+        plan = self.led.connection.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM runs WHERE proof_id = 'p_x'"
+        ).fetchall()
+        self.assertIn("runs_by_proof", " ".join(row["detail"] for row in plan))
+
+
 class StatusChain(LedgerCase):
     def test_a_new_hypothesis_is_open(self):
         hid = self.hypothesis()

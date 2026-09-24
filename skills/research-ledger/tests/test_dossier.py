@@ -12,7 +12,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from ledger import environment  # noqa: E402
 from ledger.store import Ledger  # noqa: E402
+
+TRUE = "/usr/bin/true" if Path("/usr/bin/true").exists() else "true"
 
 PASSING = [sys.executable, "-c", "print('ok')"]
 FAILING = [sys.executable, "-c", "raise SystemExit(1)"]
@@ -324,13 +327,145 @@ class Bounds(DossierCase):
         self.assertEqual(view["counts"]["supports"], 12)
 
     def test_the_dossier_stays_the_same_size_as_the_store_grows(self):
+        """Bounded output. Necessary and, on its own, misleading.
+
+        This passed while entry took 13 seconds, because it measures bytes and
+        entry is paid in queries and subprocesses. It stays as one of three.
+        """
         self.bulk(30)
         small = len(json.dumps(self.led.dossier(self.hid, cap=5), default=str))
-        started = time.time()
-        self.bulk(970)
+        self.bulk(170)
         large = len(json.dumps(self.led.dossier(self.hid, cap=5), default=str))
         self.assertLess(large, small * 1.5)
-        self.assertLess(time.time() - started, 60)
+
+
+class EntryDoesBoundedWork(DossierCase):
+    """Bounded output is not bounded work.
+
+    Measured before the fix: ten Claims each holding one Run cost 1.284 s, 206
+    SQL statements and 20 subprocesses, because `run_state` shells out to
+    `git rev-parse` and the Dossier asked for every Run's state twice.
+    """
+
+    def with_runs(self, count):
+        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
+        claims = [
+            {"form": "prose",
+             "body": "observation %d holds on case C" % index,
+             "falsifier": "observation %d fails on case C" % index,
+             "names": ["runtime"],
+             "proof": {"kind": "execution",
+                       "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
+             "relevance": {"hypothesis": self.hid, "direction": "supports"},
+             "token": token}
+            for index in range(count)
+        ]
+        for claim in self.led.record_many(claims, agent="agent-1", session="s1"):
+            self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1",
+                         session="s1", require_lease=False)
+
+    def test_entry_spawns_no_subprocess_per_run(self):
+        self.with_runs(10)
+        calls = []
+        real = environment.subprocess.run
+        environment.subprocess.run = lambda *a, **k: (calls.append(a), real(*a, **k))[1]
+        try:
+            self.led.dossier(self.hid, cap=5)
+        finally:
+            environment.subprocess.run = real
+        self.assertLessEqual(len(calls), 1, "%d subprocesses for 10 runs" % len(calls))
+
+    def test_each_run_state_is_worked_out_once(self):
+        """Count the work, not the asking. The Dossier may ask twice; the
+        answer must be worked out once."""
+        self.with_runs(10)
+        worked = []
+        real = self.led._run_state
+
+        def counted(seq, *args, **kwargs):
+            worked.append(seq)
+            return real(seq, *args, **kwargs)
+
+        self.led._run_state = counted
+        self.led.dossier(self.hid, cap=5)
+        self.assertEqual(len(worked), len(set(worked)),
+                         "a run's state was worked out more than once")
+
+
+class Quantities(DossierCase):
+    def spread(self, count):
+        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
+        claims = [
+            {"form": "quantity",
+             "body": {"value": float(index), "unit": "s", "tolerance": 0.01},
+             "falsifier": "outside the tolerance",
+             "names": ["runtime"],
+             "proof": {"kind": "execution",
+                       "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
+             "relevance": {"hypothesis": self.hid, "direction": "supports"},
+             "token": token,
+             "restatement": "Run %d takes %d seconds." % (index, index)}
+            for index in range(count)
+        ]
+        return self.led.record_many(claims, agent="agent-1", session="s1")
+
+    def test_the_widest_disagreement_comes_first(self):
+        written = self.spread(20)
+        candidates = self.led.dossier(self.hid, cap=3)["contradictions"]["candidates"]
+        self.assertTrue(candidates)
+        pair = set(candidates[0]["claims"])
+        self.assertEqual(pair, {written[0], written[19]})
+
+    def test_quantities_that_all_overlap_yield_nothing(self):
+        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
+        claims = [
+            {"form": "quantity",
+             "body": {"value": 4.0 + index * 0.01, "unit": "s", "tolerance": 5.0},
+             "falsifier": "outside the tolerance", "names": ["runtime"],
+             "proof": {"kind": "execution",
+                       "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
+             "relevance": {"hypothesis": self.hid, "direction": "supports"},
+             "token": token, "restatement": "Run %d takes about 4 seconds." % index}
+            for index in range(20)
+        ]
+        self.led.record_many(claims, agent="agent-1", session="s1")
+        self.assertEqual(
+            self.led.dossier(self.hid, cap=3)["contradictions"]["candidates"], []
+        )
+
+    def test_different_units_are_not_compared(self):
+        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
+        for value, unit in ((4.1, "s"), (900.0, "ms")):
+            self.led.record(
+                form="quantity",
+                body={"value": value, "unit": unit, "tolerance": 0.01},
+                falsifier="outside the tolerance", names=["runtime"],
+                proof={"kind": "execution",
+                       "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
+                relevance={"hypothesis": self.hid, "direction": "supports"},
+                agent="agent-1", session="s1", token=token,
+                restatement="It takes %s %s." % (value, unit),
+            )
+        self.assertEqual(
+            self.led.dossier(self.hid, cap=3)["contradictions"]["candidates"], []
+        )
+
+    def test_entry_cost_grows_no_worse_than_linearly(self):
+        """Quadratic growth from 200 to 800 would be 16 times. The gate is 6."""
+        self.spread(200)
+        start = time.time()
+        self.led.dossier(self.hid, cap=5)
+        small = time.time() - start
+
+        self.spread(800)
+        start = time.time()
+        self.led.dossier(self.hid, cap=5)
+        large = time.time() - start
+
+        self.assertLess(
+            large, max(small, 0.01) * 6,
+            "200 claims took %.2fs, 800 took %.2fs" % (small, large),
+        )
 
 
 if __name__ == "__main__":

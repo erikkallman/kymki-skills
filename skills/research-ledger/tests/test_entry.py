@@ -99,6 +99,68 @@ class Listing(EntryCase):
         self.assertEqual(row["refutes"], 0)
 
 
+class ListTellsTheTruth(EntryCase):
+    """`list` returned 50 rows and called 50 the total, holding 61.
+
+    An agent that trusts the total believes it has seen the whole store, which
+    is the one thing this command exists to give it.
+    """
+
+    def many(self, count):
+        """Written through the store, because 61 CLI calls is a slow test."""
+        sys.path.insert(0, str(ROOT))
+        from ledger.store import Ledger
+
+        led = Ledger.open(self.db)
+        try:
+            for index in range(count):
+                led.add_hypothesis(
+                    "hypothesis number %d is under test" % index,
+                    "it fails on the stated case", "agent-1", "s1",
+                )
+        finally:
+            led.close()
+
+    def test_the_total_counts_the_store_and_not_the_page(self):
+        self.many(61)
+        answer = self.cli("list")
+        self.assertEqual(answer["total"], 61)
+        self.assertEqual(len(answer["hypotheses"]), 50)
+
+    def test_an_offset_returns_the_rest(self):
+        self.many(61)
+        answer = self.cli("list", "--offset", "50")
+        self.assertEqual(len(answer["hypotheses"]), 11)
+        self.assertEqual(answer["total"], 61)
+
+    def test_the_pages_do_not_overlap(self):
+        self.many(61)
+        first = [row["hypothesis"] for row in self.cli("list")["hypotheses"]]
+        second = [row["hypothesis"] for row in self.cli("list", "--offset", "50")["hypotheses"]]
+        self.assertEqual(len(set(first) & set(second)), 0)
+        self.assertEqual(len(set(first) | set(second)), 61)
+
+    def test_an_offset_past_the_end_still_reports_the_truth(self):
+        self.many(61)
+        answer = self.cli("list", "--offset", "500")
+        self.assertEqual(answer["hypotheses"], [])
+        self.assertEqual(answer["total"], 61)
+
+    def test_a_small_store_reports_its_own_size(self):
+        self.hypothesis()
+        answer = self.cli("list")
+        self.assertEqual(answer["total"], 1)
+        self.assertEqual(len(answer["hypotheses"]), 1)
+
+    def test_a_cap_below_one_is_refused(self):
+        self.hypothesis()
+        self.cli("list", "--cap", "0", expect=3)
+
+    def test_a_negative_offset_is_refused(self):
+        self.hypothesis()
+        self.cli("list", "--offset", "-1", expect=3)
+
+
 class RecordFromFile(EntryCase):
     def claim_file(self, token, **overrides):
         fields = {

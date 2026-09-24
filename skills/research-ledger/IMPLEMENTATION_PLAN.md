@@ -495,3 +495,67 @@ which is a success criterion measuring the wrong thing.
 
 Then the paired evaluation on a prior-work-heavy question, before any
 coordinator work. See `AUDIT-2026-09.md` for the argument.
+
+## Stage 15: entry does bounded work, not just bounded output
+
+Measured before starting: a Dossier over ten Claims that each hold one Run takes
+1.284 s, runs 206 SQL statements, and spawns **20 subprocesses**. `run_state`
+recomputes the environment fingerprint, which shells out to `git rev-parse`, and
+the Dossier asks for each Run's state twice, once through `grade` and once for
+the stale list. The audit's 13 s at 800 Claims was measured with no Runs at all.
+A store with Runs is far worse.
+
+**Goal**: the Dossier spawns no subprocess per Run, computes each Run's state
+once, and finds contradiction candidates by sorting rather than by comparing
+every pair.
+**Success Criteria**, fixed before measuring:
+
+- a Dossier over a store with Runs spawns at most one subprocess in total;
+- each Run's state is computed at most once per Dossier;
+- time grows no worse than linearly: the ratio from 200 Claims to 800 stays
+  under 6, where quadratic growth would be 16.
+
+**Tests**: count the subprocesses a Dossier spawns over ten Claims with Runs;
+count the `run_state` computations, by wrapping the uncached body rather than the
+asking, which the first version of this test got wrong; the widest disagreement
+comes first; quantities that all overlap yield nothing; different units are never
+compared; a timing gate joins the byte-size test rather than replacing it.
+**Status**: Complete. Recorded as ADR 0016.
+
+| | before | after |
+| --- | --- | --- |
+| 100 quantity Claims | 0.22 s | 0.02 s |
+| 400 | 3.41 s | 0.07 s |
+| 800 | 13.73 s | 0.13 s |
+| 10 Claims each with a Run | 1.284 s, 20 subprocesses | 0.005 s, 0 subprocesses |
+
+Zero subprocesses rather than the one the criterion allowed: the fingerprint was
+already computed and cached while the Runs were recorded.
+
+Three causes, in the order they mattered. `run_state` shelled out to
+`git rev-parse` per Run. The Dossier asked for each Run's state twice. And every
+per-Claim question scanned a whole table, because eight indexes were missing;
+those arrive as schema version 3 and an older store gains them on open.
+
+The first gate attempt failed honestly at 6.6 times for four times the Claims,
+which is what sent me looking for the indexes rather than moving the gate.
+
+### The one thing that cannot be made cheaper
+
+`counts` and `evidence` are counts over every Claim bearing on the Hypothesis,
+so entry is at least linear in those Claims. Making it sublinear would mean
+reporting a number computed from a sample, and a count that is sometimes wrong
+is worse than a count that costs a query. The lists stay capped; the counts stay
+honest.
+
+## Stage 16: `list` tells the truth
+
+**Goal**: the total is the number of Hypotheses, not the number returned, and
+there is a way to see past the first page.
+**Success Criteria**: a store of 61 Hypotheses reports 61 and hands back 50,
+and the remaining 11 can be fetched.
+**Tests**: 61 Hypotheses report a total of 61; the first page holds the cap; an
+offset returns the rest; the pages do not overlap and together hold everything;
+an offset past the end returns nothing and still reports the truth; a small store
+reports its own size; a cap below one and a negative offset are refused.
+**Status**: Complete. 348 tests pass on 3.12 and 3.9.

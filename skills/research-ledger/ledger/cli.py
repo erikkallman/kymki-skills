@@ -219,7 +219,11 @@ def command_wake(led, args):
 
 
 def command_list(led, args):
-    return led.hypothesis_list(cap=args.cap)
+    if args.cap < 1:
+        raise LedgerError("a page holds at least one hypothesis")
+    if args.offset < 0:
+        raise LedgerError("an offset counts forward from the first hypothesis")
+    return led.hypothesis_list(cap=args.cap, offset=args.offset)
 
 
 def command_readback(led, args):
@@ -349,6 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     listing = sub.add_parser("list")
     listing.add_argument("--cap", type=int, default=50)
+    listing.add_argument("--offset", type=int, default=0,
+                         help="skip this many, to see past the first page")
     listing.set_defaults(run=command_list)
 
     wake = sub.add_parser("wake")

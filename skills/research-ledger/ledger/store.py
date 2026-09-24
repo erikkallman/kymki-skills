@@ -39,7 +39,7 @@ SEARCH_SPLIT = re.compile(r"[^a-z0-9.\-]+")
 def search_words(text):
     return {word for word in SEARCH_SPLIT.split(str(text).lower()) if word}
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 #: Written by the database, never by a caller. See docs/adr/0012.
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -332,6 +332,18 @@ CREATE TABLE merge_retractions (
     retracted_by TEXT NOT NULL
 );
 
+-- Entry walks every Claim bearing on one Hypothesis and asks a few questions
+-- about each. Without these every one of those questions scanned a whole
+-- table, so entry cost the square of the store: 13 s at 800 Claims.
+CREATE INDEX proofs_by_claim ON proofs(claim_id);
+CREATE INDEX runs_by_proof ON runs(proof_id, seq);
+CREATE INDEX relevances_by_hypothesis ON relevances(hypothesis_id, claim_id);
+CREATE INDEX retractions_by_claim ON retractions(claim_id);
+CREATE INDEX readbacks_by_claim ON readbacks(claim_id, read_by);
+CREATE INDEX supersessions_by_old_claim ON supersessions(old_claim_id);
+CREATE INDEX contradictions_by_claim ON contradictions(claim_a, claim_b);
+CREATE INDEX merges_by_alias ON merges(alias, seq DESC);
+
 """
 
 
@@ -339,6 +351,16 @@ CREATE TABLE merge_retractions (
 #: A store opened at a lower version runs every pending script in order, inside
 #: one transaction, so a half-applied schema cannot survive a crash.
 MIGRATIONS = {
+    3: (
+        "CREATE INDEX proofs_by_claim ON proofs(claim_id)",
+        "CREATE INDEX runs_by_proof ON runs(proof_id, seq)",
+        "CREATE INDEX relevances_by_hypothesis ON relevances(hypothesis_id, claim_id)",
+        "CREATE INDEX retractions_by_claim ON retractions(claim_id)",
+        "CREATE INDEX readbacks_by_claim ON readbacks(claim_id, read_by)",
+        "CREATE INDEX supersessions_by_old_claim ON supersessions(old_claim_id)",
+        "CREATE INDEX contradictions_by_claim ON contradictions(claim_a, claim_b)",
+        "CREATE INDEX merges_by_alias ON merges(alias, seq DESC)",
+    ),
     2: (
         """CREATE TABLE triage (
     seq           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -457,6 +479,10 @@ class Ledger(Projections):
         self._conn = connection
         self._path = Path(path)
         self._objects = Path(str(path) + ".objects")
+        # Held for this object's life, which in the command line is one
+        # command. A long-lived process would need it cleared when the
+        # repository moves.
+        self._env_cache = {}
         self.inline_limit = self.INLINE_LIMIT
         self.copy_limit = self.COPY_LIMIT
         self.token_ttl_seconds = self.TOKEN_TTL_SECONDS
@@ -1223,7 +1249,9 @@ class Ledger(Projections):
 
     def fingerprint(self, inputs=(), tools=(), cwd=None, code=None):
         """Overridable so a test can move the environment without moving a machine."""
-        return environment_fingerprint(inputs=inputs, tools=tools, cwd=cwd, code=code)
+        return environment_fingerprint(
+            inputs=inputs, tools=tools, cwd=cwd, code=code, cache=self._env_cache
+        )
 
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
             require_lease: bool = True):
@@ -1351,7 +1379,21 @@ class Ledger(Projections):
             is not None
         )
 
-    def run_state(self, seq: int) -> dict:
+    def run_state(self, seq: int, memo: dict = None) -> dict:
+        """Does this Run's verdict still apply?
+
+        `memo` is a dict a caller passes when it asks about many Runs, so one
+        read works each out once. Reading a Dossier asked twice for every Run,
+        once through the grade and once for the stale list.
+        """
+        if memo is not None and seq in memo:
+            return memo[seq]
+        answer = self._run_state(seq)
+        if memo is not None:
+            memo[seq] = answer
+        return answer
+
+    def _run_state(self, seq: int) -> dict:
         """Does this Run's verdict still apply?
 
         Each Proof kind ages for its own reason, so each has its own rule and

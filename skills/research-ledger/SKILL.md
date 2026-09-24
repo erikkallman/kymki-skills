@@ -24,6 +24,9 @@ here, because the dossier needs an id and this is where you learn one. It also
 shows the settled ones, which nothing else does: a question already refuted is
 the one you most want to not ask again.
 
+`total` is the size of the store and not the size of the page. When it exceeds
+the rows you were handed, `--offset 50` shows the next page.
+
 Then read the dossier of whichever you are picking up:
 
 ```bash
@@ -270,7 +273,7 @@ to know which command you ran in order to read the answer.
 | `attest` | `run` row |
 | `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
 | `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |
-| `list` | `hypotheses` list, `total` |
+| `list` | `hypotheses` list, `total`, `offset` |
 | `wake` | `wake` list, `ran_checks` |
 | `readback` | `readback` seq |
 | `retract` | `retraction` seq |

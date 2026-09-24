@@ -9,6 +9,7 @@ worked out for itself is a candidate, not a fact. See Q11, Q16, Q17 and Q18.
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 
 from ledger.runner import execute
 
@@ -80,7 +81,7 @@ class Projections:
         ).fetchone()
         return row is not None
 
-    def grade(self, claim: str) -> dict:
+    def grade(self, claim: str, memo: dict = None) -> dict:
         """Three facts, never one score. See docs/adr for why a score would lie."""
         agents = set()
         kinds = set()
@@ -88,7 +89,7 @@ class Projections:
             for run in self.runs(proof["id"]):
                 if run["verdict"] != "pass":
                     continue
-                if self.run_state(run["seq"])["state"] == "stale":
+                if self.run_state(run["seq"], memo)["state"] == "stale":
                     continue
                 agents.add(run["ran_by"])
                 kinds.add(proof["kind"])
@@ -98,13 +99,13 @@ class Projections:
                 strongest = kind
         return {"strongest": strongest, "agents": len(agents), "kinds": len(kinds)}
 
-    def summary_of(self, claim: str) -> dict:
+    def summary_of(self, claim: str, memo: dict = None) -> dict:
         return {
             "claim": claim,
             "body": self.reads_as(claim),
             "stated": self.current_phrasing(claim),
             "names": self.names_of(claim),
-            "grade": self.grade(claim),
+            "grade": self.grade(claim, memo),
             # An execution proof nobody has run establishes nothing, so a claim
             # carrying only those grades at zero. That is right and it reads
             # exactly like failure. This says which it is, and what to do.
@@ -187,7 +188,14 @@ class Projections:
         return body.get("unit"), body["value"] - span, body["value"] + span
 
     def contradiction_candidates(self, claims, cap: int = 5):
-        """Quantities that share a name and cannot both be right.
+        """Quantities that share a name and a unit and cannot both be right.
+
+        Comparing every pair cost the square of the Claims, and a store of 800
+        quantity Claims spent thirteen seconds on it before slicing the answer
+        down to five. Sorting finds better candidates for less: within each
+        name, the Claim with the largest lower bound is the outlier, and the
+        Claims whose upper bound falls below it are the ones it contradicts.
+        Those are the widest disagreements, which are the ones worth reading.
 
         Two Claims pulling opposite ways on one Hypothesis are ordinary
         research, not a contradiction, so nothing here looks at direction.
@@ -196,28 +204,41 @@ class Projections:
             frozenset((row["claim_a"], row["claim_b"]))
             for row in self._conn.execute("SELECT claim_a, claim_b FROM contradictions")
         }
-        measured = []
+
+        groups = defaultdict(list)
         for claim in claims:
             interval = self._quantity_interval(claim)
-            if interval is not None:
-                measured.append((claim, interval, self.resolved_names_of(claim)))
+            if interval is None:
+                continue
+            unit, low, high = interval
+            for name in self.resolved_names_of(claim):
+                groups[(name, unit)].append((low, high, claim))
 
         found = []
-        for index, (claim, interval, names) in enumerate(measured):
-            for other, other_interval, other_names in measured[index + 1:]:
-                if frozenset((claim, other)) in declared:
+        for key in sorted(groups, key=lambda pair: (str(pair[0]), str(pair[1]))):
+            members = groups[key]
+            if len(members) < 2:
+                continue
+            outlier = max(members, key=lambda member: (member[0], member[2]))
+            for member in sorted(members, key=lambda member: (member[1], member[2])):
+                if len(found) >= cap:
+                    break
+                if member[2] == outlier[2] or member[1] >= outlier[0]:
+                    # Nothing below this upper bound can clear the outlier's
+                    # lower bound either, so the rest of this group is overlap.
+                    break
+                if frozenset((member[2], outlier[2])) in declared:
                     continue
-                if interval[0] != other_interval[0] or not (names & other_names):
-                    continue
-                if interval[2] < other_interval[1] or other_interval[2] < interval[1]:
-                    found.append(
-                        {
-                            "claims": [claim, other],
-                            "shared": sorted(names & other_names),
-                            "reason": "%s and %s cannot both hold"
-                            % (self.reads_as(claim), self.reads_as(other)),
-                        }
-                    )
+                found.append(
+                    {
+                        "claims": [member[2], outlier[2]],
+                        "shared": [key[0]],
+                        "reason": "%s and %s cannot both hold"
+                        % (self.reads_as(member[2]), self.reads_as(outlier[2])),
+                    }
+                )
+            if len(found) >= cap:
+                break
         return found[:cap]
 
     def computed_status(self, counts: dict) -> str:
@@ -236,6 +257,8 @@ class Projections:
             raise LookupError("no hypothesis %s in this ledger" % hypothesis)
         status_row = self.status(hypothesis)
 
+        # One memo for the whole read, so a Run's state is worked out once.
+        states = {}
         counts = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
         # `counts` is what Agents asserted. `evidence` is what stands up: a
         # Claim nobody retracted, holding at least one fresh passing Run. The
@@ -251,7 +274,7 @@ class Projections:
                 counts["disputed"] += 1
                 if not retracted:
                     disputed.append(
-                        dict(self.summary_of(claim), directions=sorted(directions))
+                        dict(self.summary_of(claim, states), directions=sorted(directions))
                     )
                 continue
             direction = directions.pop()
@@ -259,7 +282,7 @@ class Projections:
             if retracted:
                 continue
 
-            summary = self.summary_of(claim)
+            summary = self.summary_of(claim, states)
             if summary["grade"]["agents"] >= 1:
                 evidence[direction] += 1
             if direction == "supports":
@@ -274,7 +297,7 @@ class Projections:
                 broken.append(summary)
             for proof in proofs:
                 for run in self.runs(proof["id"]):
-                    state = self.run_state(run["seq"])
+                    state = self.run_state(run["seq"], states)
                     if state["state"] == "stale":
                         stale.append(
                             {"claim": claim, "run": run["seq"], "kind": proof["kind"],
@@ -344,8 +367,11 @@ class Projections:
 
     # -- across the store --------------------------------------------------
 
-    def hypothesis_list(self, cap: int = 50) -> dict:
+    def hypothesis_list(self, cap: int = 50, offset: int = 0) -> dict:
         """Every hypothesis, with its state and how much bears on it.
+
+        `cap` and `offset` page through it, and `total` is the size of the
+        store rather than the size of the page.
 
         The dossier is the documented way in, and it needs an id. Before this
         existed, a returning agent had no way to learn one: `wake` shows only
@@ -360,8 +386,8 @@ class Projections:
             "JOIN hypothesis_status s ON s.seq = ("
             "  SELECT seq FROM hypothesis_status WHERE hypothesis_id = h.id"
             "  ORDER BY seq DESC LIMIT 1) "
-            "ORDER BY h.created_at, h.id LIMIT ?",
-            (cap,),
+            "ORDER BY h.created_at, h.id LIMIT ? OFFSET ?",
+            (cap, offset),
         ).fetchall()
 
         out = []
@@ -382,7 +408,15 @@ class Projections:
                     "neutral": bearing.get("neutral", 0),
                 }
             )
-        return {"hypotheses": out, "total": len(out)}
+        # The size of the store, not the size of this page. Returning the page
+        # length told an Agent it had seen everything when it had seen fifty.
+        return {
+            "hypotheses": out,
+            "total": self._conn.execute(
+                "SELECT COUNT(*) AS n FROM hypotheses"
+            ).fetchone()["n"],
+            "offset": offset,
+        }
 
     def wake_list(self, cap: int = 5, run: bool = False):
         """Deferred Hypotheses and their Wake Checks.

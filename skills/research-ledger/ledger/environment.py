@@ -86,11 +86,26 @@ def code_in(command, cwd=None) -> dict:
     return found
 
 
-def fingerprint(inputs=(), tools=(), cwd=None, code=None):
+def _remember(cache, key, work):
+    """Look it up once. A missing cache means look it up every time."""
+    if cache is None:
+        return work()
+    if key not in cache:
+        cache[key] = work()
+    return cache[key]
+
+
+def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None):
     """Return the record and its hash.
 
     Inputs are sorted, so two Runs over the same Artifacts fingerprint alike
     whatever order the Proof listed them in.
+
+    `cache` is a dict this borrows for the repository commit and the tool
+    versions, which are the two lookups that start a subprocess. Reading a
+    Dossier asks for a fingerprint once per Run, and without the cache that was
+    a `git rev-parse` per Run. Code hashes are never cached: a Run goes Stale
+    when a script changes, and a cached hash would hide exactly that.
     """
     record = {
         "python": sys.version.split()[0],
@@ -103,12 +118,14 @@ def fingerprint(inputs=(), tools=(), cwd=None, code=None):
         record["code"] = dict(sorted(code.items()))
     if tools:
         record["tools"] = {
-            (tool if isinstance(tool, str) else " ".join(str(part) for part in tool)):
-                _tool_version(tool)
-            for tool in tools
+            name: _remember(cache, ("tool", name), lambda t=tool: _tool_version(t))
+            for name, tool in (
+                (tool if isinstance(tool, str) else " ".join(str(part) for part in tool), tool)
+                for tool in tools
+            )
         }
     if cwd is not None:
-        commit = _commit(Path(cwd))
+        commit = _remember(cache, ("commit", str(cwd)), lambda: _commit(Path(cwd)))
         if commit:
             record["commit"] = commit
 
