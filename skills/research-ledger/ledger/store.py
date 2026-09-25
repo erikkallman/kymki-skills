@@ -22,7 +22,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from ledger.environment import code_in, hash_file
+from ledger.environment import WatchTooLarge, code_in, hash_file, watch_paths
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
@@ -1275,10 +1275,11 @@ class Ledger(Projections):
     def run_row(self, seq: int):
         return self._conn.execute("SELECT * FROM runs WHERE seq = ?", (seq,)).fetchone()
 
-    def fingerprint(self, inputs=(), tools=(), cwd=None, code=None):
+    def fingerprint(self, inputs=(), tools=(), cwd=None, code=None, watch=None):
         """Overridable so a test can move the environment without moving a machine."""
         return environment_fingerprint(
-            inputs=inputs, tools=tools, cwd=cwd, code=code, cache=self._env_cache
+            inputs=inputs, tools=tools, cwd=cwd, code=code, watch=watch,
+            cache=self._env_cache,
         )
 
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
@@ -1309,18 +1310,31 @@ class Ledger(Projections):
         if require_lease:
             lease = self.take_lease("proof:%s" % proof_id, agent, session, seconds=timeout + 60)
         try:
+            try:
+                watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
+            except WatchTooLarge as error:
+                watched = None
+                too_large = str(error)
+            else:
+                too_large = None
             record, digest = self.fingerprint(
                 inputs=inputs,
                 tools=body.get("tools", ()),
                 cwd=self._path.parent,
                 code=code_in(body["command"], cwd=work_dir),
+                watch=watched,
             )
             unusable = [
                 name for name in inputs
                 if self.artifact_state(name) in ("purged", "missing")
             ]
             result = None
-            if unusable:
+            if too_large is not None:
+                # A Proof that cannot be pinned cannot be tested, and an error
+                # says so where a pass would have hidden it.
+                verdict = "error"
+                note = too_large
+            elif unusable:
                 verdict = "error"
                 note = "input %s is purged or missing" % ", ".join(unusable)
             else:
@@ -1458,11 +1472,23 @@ class Ledger(Projections):
                 if now[path] != seen:
                     return answer("stale", "%s changed since this run" % path)
 
+            # The watched paths, checked like the code and for the same reason.
+            watched = json.loads(run["environment"] or "{}").get("watch", {})
+            fresh_watch = {}
+            for path, seen in watched.items():
+                try:
+                    fresh_watch.update(watch_paths([path], cwd=self._path.parent))
+                except WatchTooLarge as error:
+                    return answer("stale", str(error))
+                if fresh_watch[path] != seen:
+                    return answer("stale", "%s changed since this run" % path)
+
             _, current = self.fingerprint(
                 inputs=json.loads(run["inputs"] or "[]"),
                 tools=body.get("tools", ()),
                 cwd=self._path.parent,
                 code=now,
+                watch=fresh_watch or None,
             )
             if current != run["environment_digest"]:
                 return answer("stale", "the environment moved since this run")

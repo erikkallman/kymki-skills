@@ -22,7 +22,7 @@ READS = ("json", "after")
 #: What the runner reads out of an execution Proof's body. A key outside this
 #: set is a setting nobody applies: `input` for `inputs` meant the Artifacts
 #: were never pinned, and the Run passed without a word.
-BODY_KEYS = ("command", "expect", "inputs", "tools", "timeout_seconds", "read")
+BODY_KEYS = ("command", "expect", "inputs", "tools", "timeout_seconds", "read", "watch")
 
 
 class Invalid(Exception):
@@ -105,6 +105,7 @@ def check_proof(kind, body, horizon_days) -> None:
                 % (", ".join(unknown), ", ".join(BODY_KEYS))
             )
         _check_read(body.get("read"))
+        _check_watch(body.get("watch"))
         command = body.get("command")
         if not command:
             raise Invalid("an execution proof needs a command")
@@ -159,6 +160,19 @@ def check_proof(kind, body, horizon_days) -> None:
         raise Invalid("a measurement needs the procedure that produced it")
     if not _text(body.get("observed_at")):
         raise Invalid("a measurement needs the time it was observed_at")
+
+
+def _check_watch(watch) -> None:
+    """Paths whose contents matter beyond the command line."""
+    if watch is None:
+        return
+    if isinstance(watch, str) or not isinstance(watch, (list, tuple)):
+        raise Invalid("watch takes a list of paths, not %s" % type(watch).__name__)
+    if not watch:
+        raise Invalid("watch holds no paths; leave it out instead")
+    for path in watch:
+        if not _text(path):
+            raise Invalid("a watched path cannot be blank")
 
 
 def _check_read(read) -> None:

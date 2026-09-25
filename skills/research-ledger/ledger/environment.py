@@ -18,6 +18,23 @@ from pathlib import Path
 
 TOOL_TIMEOUT = 15
 
+#: What the digest covers, and so what makes a Run Stale. The record holds more,
+#: because a Run without a fingerprint is a rumour with a timestamp (ADR 0007),
+#: but `python` is the interpreter of whichever process reads the store and
+#: `machine` is that interpreter's architecture, so on one laptop they report
+#: arm64 or x86_64 depending on which build opens the file. Neither says whether
+#: the command would still pass. The commit moves on every commit, including one
+#: touching nothing the command reads, and the code and watch hashes are the
+#: sharper signal.
+DIGEST_KEYS = ("platform", "tools", "inputs", "code", "watch")
+
+#: A watched directory above this many files is a build tree, not source.
+WATCH_LIMIT = 500
+
+
+class WatchTooLarge(Exception):
+    """A watched path holds more files than anyone meant to watch."""
+
 
 def _commit(cwd) -> str:
     try:
@@ -59,6 +76,58 @@ def hash_file(path) -> str:
     return "sha256:%s" % digest.hexdigest()
 
 
+def digest_of(record: dict) -> str:
+    """Hash the part of the record that should invalidate a verdict."""
+    covered = {key: record[key] for key in DIGEST_KEYS if key in record}
+    text = json.dumps(covered, sort_keys=True, separators=(",", ":"))
+    return "sha256:%s" % hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _hash_tree(path: Path, label: str) -> str:
+    """One hash over every file under a directory, names included.
+
+    Names are in it so a rename counts as a change. Dot-entries are skipped, so
+    a `.git` or a `.venv` inside a watched path does not make every Run Stale.
+    """
+    digest = hashlib.sha256()
+    found = []
+    for child in sorted(path.rglob("*")):
+        if any(part.startswith(".") for part in child.relative_to(path).parts):
+            continue
+        if child.is_file():
+            found.append(child)
+    if len(found) > WATCH_LIMIT:
+        raise WatchTooLarge(
+            "%s holds %d files and the limit is %d; name a narrower path"
+            % (label, len(found), WATCH_LIMIT)
+        )
+    for child in found:
+        digest.update(str(child.relative_to(path)).encode("utf-8"))
+        digest.update(hash_file(child).encode("utf-8"))
+    return "sha256:%s" % digest.hexdigest()
+
+
+def watch_paths(paths, cwd=None) -> dict:
+    """Hash paths whose contents matter beyond the command line.
+
+    A command like `cargo run --manifest-path x/Cargo.toml` compiles source it
+    never names, so nothing the command says pins that source. `watch` is how a
+    Proof says where it is. A file is hashed. A directory is hashed whole.
+    """
+    found = {}
+    for given in paths:
+        path = Path(str(given))
+        if not path.is_absolute() and cwd is not None:
+            path = Path(cwd) / path
+        if path.is_file():
+            found[str(given)] = hash_file(path)
+        elif path.is_dir():
+            found[str(given)] = _hash_tree(path, str(given))
+        else:
+            found[str(given)] = "missing"
+    return found
+
+
 def code_in(command, cwd=None) -> dict:
     """Hash every file a command names, after the first.
 
@@ -67,17 +136,22 @@ def code_in(command, cwd=None) -> dict:
     passing. Registering the script as an Artifact does not close that: the
     Artifact is a copy the store holds and the command runs the original.
 
-    The first element is skipped. It is the interpreter or the program, `tools`
-    already records its version, and hashing the binary would go stale on every
-    upgrade.
+    Every element that names an existing file is hashed, the first included. An
+    earlier version skipped the first as the interpreter, which pinned nothing at
+    all for `./checks/no_reported_state_spread.sh`, where the script is the whole
+    command. Four Proofs in a real store were unpinned that way.
+
+    A bare `python3` names no file and is skipped by that alone. An interpreter
+    given by absolute path is hashed, so a toolchain upgrade marks those Runs
+    Stale, which is the cost of the simpler rule.
 
     Known limit: this pins the files named on the command line, not what those
-    files import. A script whose imports moved still reads fresh.
+    files import or compile. Use `watch` for that.
     """
     if isinstance(command, str):
         command = shlex.split(command)
     found = {}
-    for part in list(command)[1:]:
+    for part in list(command):
         path = Path(str(part))
         if not path.is_absolute() and cwd is not None:
             path = Path(cwd) / path
@@ -95,7 +169,7 @@ def _remember(cache, key, work):
     return cache[key]
 
 
-def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None):
+def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None, watch=None):
     """Return the record and its hash.
 
     Inputs are sorted, so two Runs over the same Artifacts fingerprint alike
@@ -116,6 +190,10 @@ def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None):
         record["inputs"] = sorted(inputs)
     if code:
         record["code"] = dict(sorted(code.items()))
+    if watch:
+        record["watch"] = (
+            watch if isinstance(watch, dict) else watch_paths(watch, cwd=cwd)
+        )
     if tools:
         record["tools"] = {
             name: _remember(cache, ("tool", name), lambda t=tool: _tool_version(t))
@@ -129,5 +207,4 @@ def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None):
         if commit:
             record["commit"] = commit
 
-    text = json.dumps(record, sort_keys=True, separators=(",", ":"))
-    return record, "sha256:%s" % hashlib.sha256(text.encode("utf-8")).hexdigest()
+    return record, digest_of(record)

@@ -232,11 +232,31 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" run p_9
 The store records the exit code, the output, the input hashes, and a fingerprint
 of the machine. A run that could not start is an error, not a failure.
 
-It also hashes every file your command names, and the run goes stale when one of
-them changes. So edit a script and the proofs over it stop counting, rather than
-passing over code nobody has read. Registering the script as an artifact does
-not do this: the artifact is a copy the store keeps, and the command runs the
-original. It pins the files you name, not what they import.
+It also hashes every file your command names, the first word included, and the
+run goes stale when one of them changes. So edit a script and the proofs over it
+stop counting, rather than passing over code nobody has read. Registering the
+script as an artifact does not do this: the artifact is a copy the store keeps,
+and the command runs the original.
+
+It pins what you name, not what your command compiles or imports. If your command
+builds source it never mentions, name that source:
+
+```json
+{"command": ["cargo", "run", "--manifest-path", "solver/Cargo.toml", "--", "losses"],
+ "watch": ["solver/src"],
+ "read": {"after": "final loss:"},
+ "expect": {"at_most": 1e-8}}
+```
+
+A watched file is hashed. A watched directory is hashed whole, so a new file or a
+rename inside it counts. Point it at source, not at a build tree: above 500 files
+the store refuses it.
+
+What does **not** make a run stale: the interpreter you read the store with, the
+architecture of that interpreter, and a commit that touched nothing your command
+reads. Those went into the digest once and marked 176 of one real store's 210
+runs stale, which taught nobody anything. They stay in the record, because they
+are what you need when a run passed in August and fails in March.
 
 ## Say what must be true, not that a script passed
 

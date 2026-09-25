@@ -667,49 +667,76 @@ beats the trailing number that the scan would have taken; the note records what
 was compared; the copied real store replays with no change in verdicts.
 **Status**: Not Started
 
-## Stage 19: the fingerprint measures the reader, not the Run
+## Stage 19: staleness fires for a reason about this Run
 
-Found by checking Stage 18 against the real store, not by any test here. Of its
-210 Runs, 176 read **stale** for one reason: "the environment moved since this
-run". Reading one of its stored records beside a fresh recompute says why.
+Found by checking Stage 18 against the real store. Of its 210 Runs, 176 read
+**stale**, all saying "the environment moved since this run". Measured across the
+179 executed Runs that hold an environment record:
 
-| key | stored when the Run happened | recomputed on reading |
-| --- | --- | --- |
-| `python` | 3.10.2 | 3.12.12 |
-| `machine` | arm64 | x86_64 |
-| `platform` | Darwin 22.6.0 | Darwin 22.6.0 |
-| `commit` | 8c12dea | dc93528 |
+| key | differs |
+| --- | --- |
+| `commit` | 179 of 179 |
+| `python` | 179 of 179 |
+| `machine` | 43 of 179 |
 
-Three of the four differ, on one laptop, and two of the three are about the
-process doing the reading rather than the Run.
+My first write-up blamed `python` and `machine`. The measurement corrects it:
+dropping those two fixes nothing, because the commit alone keeps every Run stale.
+A signal that fires on everything says nothing, and Stale is how this store asks
+for a recheck.
 
-**`python` is the reader's interpreter.** A command runs as a subprocess with its
-own interpreter, so the version of python that opens the store has nothing to do
-with whether that command still passes. Read a store with a different python and
-every execution Run goes Stale.
+Three parts, coupled. Dropping the commit without the second part turns a false
+Stale into a false **fresh**, which is worse.
 
-**`machine` is the interpreter's architecture, not the machine's.** The 3.10.2
-that wrote those Runs was a native arm64 build. The conda 3.12 that read them is
-an x86_64 build under Rosetta. Same laptop, two answers.
+### Hash every file a command names, including the first
 
-**`commit` is right in principle and now largely redundant.** ADR 0014 pins every
-file a command names, which is the sharper signal. Leaving the commit in means a
-commit touching an unrelated file marks every Run in the store Stale.
+ADR 0014 skips the first element as the interpreter. That breaks on the commonest
+shape there is: `./checks/no_reported_state_spread.sh`, where the script *is* the
+first element. Four Proofs in the real store had their script pinned by nothing.
 
-A signal that fires on everything is a signal nobody reads, and Stale is how this
-store says "check this again". At 176 of 210 it says nothing.
+Hashing every element that names an existing file takes coverage from 94 of 98 to
+98 of 98. A bare `python3` still resolves to no file and is still skipped. An
+interpreter named by absolute path does get hashed, so a toolchain upgrade marks
+those Runs Stale, which is defensible and is the cost.
 
-**Goal**: a Run goes Stale for a reason about that Run.
-**Success Criteria**: opening a store with a different interpreter, or under
-Rosetta, or after an unrelated commit, leaves a Run fresh. Changing a file the
-command names still makes it Stale.
-**Tests**: a fingerprint does not move when the reading interpreter changes;
-it does not move when an unrelated file in the repository changes; it moves when
-a file the command names changes; and one test asserts what the record holds, so
-the next person adding a key has to say why it belongs.
+### Let a Proof name paths to watch
 
-**Known cost, to decide before building**: any change to the fingerprint's shape
-invalidates every Run written under the old shape. Those 176 are already Stale,
-so the real store loses nothing. A store that is currently fresh would go Stale
-once, and then stay meaningful.
-**Status**: Not Started
+Ten Proofs run `cargo run --manifest-path composition_overlap/Cargo.toml`, which
+compiles Rust the command never names. Only the commit caught a change to that
+source. `watch` takes paths whose contents matter beyond the command line: a file
+is hashed, and a directory hashes the files under it, skipping dot-entries and
+refusing above 500 files so nobody points it at a build tree by accident.
+
+### Separate the record from the digest
+
+The record keeps `python`, `machine` and `commit`, because a Run without a
+fingerprint is a rumour with a timestamp (ADR 0007) and all three help diagnose
+"passed in August, fails in March". The digest that drives staleness covers the
+platform, the tools, the inputs, the code and the watched paths. `python` is the
+reader's interpreter and `machine` is the interpreter's architecture, so the same
+laptop reports arm64 or x86_64 depending on which build opens the file. Neither
+says anything about whether the command would still pass.
+
+**Success Criteria**: on the real store, a Run stays fresh across an unrelated
+commit and a different reading interpreter, and goes Stale when a file the
+command names or a watched path changes.
+**Tests**: the fingerprint does not move when the reading interpreter changes,
+nor when an unrelated file in the repository changes; it moves when a file the
+command names changes, when a watched file changes, and when a file appears
+inside a watched directory; a script given as the whole command is hashed; a bare
+interpreter name is not; `watch` refuses a path holding more than 500 files, and
+skips dot-entries; one test states what the digest covers, so the next person
+adding a key has to say why it belongs.
+**Known cost**: any change to the digest's shape marks every Run written under
+the old shape Stale, once. The real store's Runs are already Stale, so it loses
+nothing.
+**Status**: Complete. 430 tests pass. Recorded as ADR 0017, which narrows 0014.
+
+Checked on the real store, including the part expected to fail. Its 179 existing
+Runs still read Stale, which is the one-time cost written down above. A Run
+recorded after the change reads fresh, stays fresh through a new process, goes
+Stale naming the exact file when that file changes, and reads fresh again when
+the file is put back. Staleness is a comparison, not a flag.
+
+Two of the old Stage 8 tests asserted the rule this stage changed. They now
+state the new rule and name its cost, rather than being deleted: an interpreter
+written out in full is hashed, so a toolchain upgrade marks those Runs Stale.

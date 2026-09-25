@@ -183,7 +183,7 @@ class Staleness(RunCase):
     def test_an_executed_run_goes_stale_when_the_environment_moves(self):
         proof = self.record(self.execution([sys.executable, "-c", "print('ok')"]))
         run = self.led.run(proof, agent="agent-1", session="s1")
-        self.led.fingerprint = lambda inputs=(), tools=(), cwd=None, code=None: ({}, "sha256:moved")
+        self.led.fingerprint = lambda **kwargs: ({}, "sha256:moved")
         state = self.led.run_state(run["seq"])
         self.assertEqual(state["state"], "stale")
         self.assertIn("environment", state["reason"])
@@ -330,16 +330,39 @@ class PinnedCode(RunCase):
         other.write_text("print('changed')")
         self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
 
-    def test_a_command_naming_no_file_still_runs(self):
-        proof = self.record(self.execution([sys.executable, "-c", "print('ok')"]))
+    def test_a_bare_command_name_pins_nothing(self):
+        """A name resolved through PATH is not a file here, so nothing is
+        hashed and the run still happens."""
+        proof = self.record(self.execution(["true"]))
         run = self.led.run(proof, agent="agent-1", session="s1")
         self.assertEqual(run["verdict"], "pass")
         self.assertEqual(json.loads(run["environment"]).get("code", {}), {})
 
-    def test_the_interpreter_is_not_hashed(self):
+    def test_an_interpreter_given_by_absolute_path_is_hashed_too(self):
+        """The cost of the simpler rule, stated rather than hidden.
+
+        An earlier rule skipped the first element as the interpreter, which
+        pinned nothing for a command that is a script and nothing else. Every
+        named file is hashed now, so an interpreter written out in full is
+        hashed and a toolchain upgrade marks these runs stale. `tools` is how a
+        proof records a version it cares about without that.
+        """
         path = self.script()
         run = self.led.run(self.proof_over(path), agent="agent-1", session="s1")
-        self.assertNotIn(sys.executable, json.loads(run["environment"])["code"])
+        code = json.loads(run["environment"])["code"]
+        self.assertIn(sys.executable, code)
+        self.assertIn(str(path), code)
+
+    def test_a_script_that_is_the_whole_command_is_hashed(self):
+        """The case the old rule missed, and the reason it changed."""
+        path = Path(self.dir.name) / "check.sh"
+        path.write_text("#!/bin/sh\nexit 0\n")
+        path.chmod(0o755)
+        proof = self.record(self.execution([str(path)]))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertIn(str(path), json.loads(run["environment"])["code"])
+        path.write_text("#!/bin/sh\nexit 1\n")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
 
     def test_a_data_file_the_command_names_is_pinned_too(self):
         script = self.script(text="import sys; print(open(sys.argv[1]).read())")
