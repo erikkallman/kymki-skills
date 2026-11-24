@@ -1340,10 +1340,7 @@ class Ledger(Projections):
                 code=code_in(body["command"], cwd=work_dir),
                 watch=watched,
             )
-            unusable = [
-                name for name in inputs
-                if self.artifact_state(name) in ("purged", "missing")
-            ]
+            unusable = [problem for name in inputs if (problem := self._artifact_problem(name))]
             result = None
             if too_large is not None:
                 # A Proof that cannot be pinned cannot be tested, and an error
@@ -1352,7 +1349,7 @@ class Ledger(Projections):
                 note = too_large
             elif unusable:
                 verdict = "error"
-                note = "input %s is purged or missing" % ", ".join(unusable)
+                note = "; ".join(unusable)
             else:
                 result = execute(body["command"], cwd=work_dir, timeout=timeout)
                 verdict, note = verdict_for(body["expect"], result, body.get("read"))
@@ -1471,11 +1468,9 @@ class Ledger(Projections):
 
         if proof["kind"] == "execution":
             for name in json.loads(run["inputs"] or "[]"):
-                state = self.artifact_state(name)
-                if state in ("purged", "missing"):
-                    return answer("stale", "input %s is %s" % (name, state))
-                if state == "locator" and not self.rehash(name):
-                    return answer("stale", "input %s drifted from its hash" % name)
+                problem = self._artifact_problem(name)
+                if problem:
+                    return answer("stale", problem)
 
             # The code the Proof ran, checked before the general fingerprint so
             # the reason names the file rather than saying the environment moved.
@@ -1698,9 +1693,18 @@ class Ledger(Projections):
             if state == "file"
             else Path(self.artifact(digest)["locator"])
         )
-        if not target.exists():
+        try:
+            return target.is_file() and hash_file(target) == digest
+        except OSError:
             return False
-        return hash_file(target) == digest
+
+    def _artifact_problem(self, digest: str):
+        state = self.artifact_state(digest)
+        if state in ("purged", "missing"):
+            return "input %s is %s" % (digest, state)
+        if state in ("file", "locator") and not self.rehash(digest):
+            return "input %s drifted from its hash or cannot be read" % digest
+        return None
 
     def purge(self, digest: str, reason: str, agent: str) -> None:
         """Drop an Artifact's bytes and keep everything else. See docs/adr/0013."""

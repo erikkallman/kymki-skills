@@ -58,8 +58,9 @@ keep resolving. Remaining release blockers for unattended use are:
   New retractions now require a failing Run of that Claim, a declared
   contradiction involving it, or an explicit withdrawal.
 - Stage copied objects atomically from the bytes used to compute their digest.
-  Exercise all storage modes, including lost or changed locators, and test that
-  ingestion, retry and purge remain consistent after interruption.
+  The ledger now checks copied objects and locators before running a Proof
+  and when checking a Run's freshness. Test that ingestion, retry and purge
+  remain consistent after interruption.
 - The CLI now requires nonblank writer and session identities on mutation
   paths. Argument errors, invalid claim files and failures opening a database
   return structured refusals. Check the remaining direct store write paths

@@ -200,6 +200,34 @@ class Staleness(RunCase):
         self.assertEqual(state["state"], "stale")
         self.assertIn(digest, state["reason"])
 
+    def test_external_input_drift_invalidates_runs_and_blocks_execution(self):
+        self.led.inline_limit = 16
+        self.led.copy_limit = 64
+        for size, mode in ((32, "file"), (128, "locator")):
+            with self.subTest(mode=mode):
+                source = self.path.parent / ("source-" + mode)
+                source.write_bytes(b"x" * size)
+                digest = self.led.add_file(source, "agent-1", "s1")
+                marker = self.path.parent / ("executed-" + mode)
+                command = [sys.executable, "-c",
+                           "from pathlib import Path; Path(%r).touch()" % str(marker)]
+                proof = self.record(self.execution(command, inputs=[digest]))
+                run = self.led.run(proof, "agent-1", "s1")
+                self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+                marker.unlink()
+                artifact = self.led.object_path(digest) if mode == "file" else source
+                artifact.write_bytes(b"y" * size)
+                state = self.led.run_state(run["seq"])
+                self.assertEqual(state["state"], "stale")
+                self.assertIn(digest, state["reason"])
+                self.assertEqual(self.led.run(proof, "agent-1", "s1")["verdict"], "error")
+                self.assertFalse(marker.exists())
+                artifact.unlink()
+                attempt = self.led.run(proof, "agent-1", "s1")
+                self.assertEqual(attempt["verdict"], "error")
+                self.assertIn(digest, attempt["note"])
+                self.assertFalse(marker.exists())
+
     def test_a_citation_inside_its_horizon_is_fresh(self):
         proof = self.record(
             {"kind": "citation",
