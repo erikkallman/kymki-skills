@@ -18,6 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ledger.runner import OUTPUT_LIMIT, command_argv, execute
+
 TOOL_TIMEOUT = 15
 
 #: What the digest covers, and so what makes a Run Stale. The record holds more,
@@ -57,16 +59,10 @@ def _commit(cwd) -> str:
 def _tool_version(command) -> str:
     if isinstance(command, str):
         command = [command, "--version"]
-    try:
-        finished = subprocess.run(
-            [str(part) for part in command],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=TOOL_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired):
+    result = execute(command, timeout=TOOL_TIMEOUT)
+    if result["error"]:
         return "missing"
-    text = finished.stdout.decode("utf-8", "replace").strip()
+    text = (result["stdout"] or result["stderr"]).strip()
     return text.splitlines()[0] if text else "missing"
 
 
@@ -176,6 +172,16 @@ def tool_files(tools, cwd) -> dict:
                 command[0] = executable
         found.update(code_in(command, cwd=cwd))
     return found
+
+
+def execution_review(command, cwd, timeout, **scope):
+    """Describe the exact local execution a caller can approve."""
+    argv = command_argv(command)
+    directory = Path(cwd).resolve()
+    request = dict(scope, command=argv, cwd=str(directory), timeout_seconds=timeout,
+                   output_limit_bytes=OUTPUT_LIMIT, command_files=tool_files([argv], cwd=directory))
+    payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
 
 
 def _remember(cache, key, work):

@@ -431,6 +431,9 @@ def command_show(led, args):
             "state": state["state"],
             "age_days": state["age_days"],
         }
+        details = json.loads(row["environment"] or "{}").get("execution")
+        if details is not None:
+            answer["execution"] = details
         if state["reason"]:
             answer["reason"] = state["reason"]
         return answer

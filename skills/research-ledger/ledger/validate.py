@@ -91,6 +91,11 @@ def check_claim(form, body, falsifier, names, restatement=None) -> None:
             raise Invalid("a relation symbol cannot be blank")
 
 
+def check_timeout(value):
+    if value is not None and (type(value) is not int or value < 1):
+        raise Invalid("timeout must be a positive number of seconds")
+
+
 def check_proof(kind, body, horizon_days) -> None:
     if kind not in PROOF_KINDS:
         raise Invalid("proof kind %r is not one of %s" % (kind, ", ".join(PROOF_KINDS)))
@@ -106,6 +111,7 @@ def check_proof(kind, body, horizon_days) -> None:
             )
         _check_read(body.get("read"))
         _check_watch(body.get("watch"))
+        check_timeout(body.get("timeout_seconds"))
         command = body.get("command")
         if not command:
             raise Invalid("an execution proof needs a command")

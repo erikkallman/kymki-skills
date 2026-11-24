@@ -24,11 +24,11 @@ import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from ledger.environment import WatchTooLarge, code_in, hash_file, tool_files, watch_paths
+from ledger.environment import WatchTooLarge, code_in, execution_review, hash_file, tool_files, watch_paths
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger.project import Projections, readable
-from ledger.runner import DEFAULT_TIMEOUT, execute, execution_review, verdict_for
-from ledger.validate import Invalid, check_claim, check_proof, check_relevance, fold
+from ledger.runner import DEFAULT_TIMEOUT, OUTPUT_LIMIT, execute, verdict_for
+from ledger.validate import Invalid, check_claim, check_proof, check_relevance, check_timeout, fold
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
 
@@ -1085,6 +1085,7 @@ class Ledger(Projections):
                 "only an execution proof can be observed; record a %s and attest it"
                 % proof.get("kind")
             )
+        check_timeout(timeout)
         claim = self.record(
             form=form,
             body=body,
@@ -1385,6 +1386,8 @@ class Ledger(Projections):
     def review_execution(self, kind, body, cwd=None, timeout=None, **scope):
         if kind != "execution":
             raise Invalid("only an execution proof can run")
+        check_timeout(timeout)
+        check_timeout(body.get("timeout_seconds"))
         try:
             watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
         except WatchTooLarge as error:
@@ -1419,6 +1422,8 @@ class Ledger(Projections):
 
         body = json.loads(row["body"])
         inputs = list(body.get("inputs", ()))
+        check_timeout(timeout)
+        check_timeout(body.get("timeout_seconds"))
         timeout = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
         work_dir = Path(cwd) if cwd else self._path.parent
 
@@ -1460,16 +1465,27 @@ class Ledger(Projections):
                 verdict, note = verdict_for(body["expect"], result, body.get("read"))
 
             output = None
-            if result is not None and result["stdout"]:
-                output = self.add_bytes(
-                    result["stdout"].encode("utf-8"),
-                    agent=agent,
-                    session=session,
-                    media_type="text/plain",
-                    made_by_command=body["command"],
-                    made_from=inputs,
-                    environment=record,
-                )
+            if result is not None:
+                details = {
+                    "cwd": str(work_dir.resolve()),
+                    "wall_seconds": result["wall_seconds"],
+                    "exit_signal": -result["exit_code"] if (result["exit_code"] or 0) < 0 else None,
+                    "stdout_bytes": result["stdout_bytes"],
+                    "stderr_bytes": result["stderr_bytes"],
+                    "output_limit_bytes": OUTPUT_LIMIT,
+                    "error": result["error"],
+                }
+                for stream in ("stdout", "stderr"):
+                    if not result[stream]:
+                        continue
+                    captured = self.add_bytes(
+                        result[stream].encode("utf-8"), agent=agent, session=session,
+                        media_type="text/plain", made_by_command=body["command"],
+                        made_from=inputs, environment=record,
+                    )
+                    details[stream + "_digest"] = captured
+                output = details.get("stdout_digest")
+                record["execution"] = details
 
             with self._write(agent, session) as conn:
                 cursor = conn.execute(

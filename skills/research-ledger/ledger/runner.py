@@ -6,68 +6,104 @@ See docs/adr/0007.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
+import os
 import re
+import selectors
 import shlex
+import signal
 import subprocess
-from pathlib import Path
+import time
 
-from ledger.environment import tool_files
-from ledger.validate import EXPECTATIONS
+from ledger.validate import EXPECTATIONS, Invalid
 
 #: A number as a command prints one, including scientific notation.
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 DEFAULT_TIMEOUT = 600
+OUTPUT_LIMIT = 1 << 20
 
 
-def execution_review(command, cwd, timeout, **scope):
-    """Describe the exact local execution a caller can approve."""
-    argv = shlex.split(command) if isinstance(command, str) else [str(part) for part in command]
-    directory = Path(cwd).resolve()
-    request = dict(scope, command=argv, cwd=str(directory), timeout_seconds=timeout,
-                   command_files=tool_files([argv], cwd=directory))
-    payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
-
-
-def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT) -> dict:
-    """Run one command and report what happened, without judging it."""
-    if isinstance(command, str):
-        command = shlex.split(command)
-    else:
-        command = [str(part) for part in command]
-
+def command_argv(command):
     try:
-        finished = subprocess.run(
+        argv = shlex.split(command) if isinstance(command, str) else [str(part) for part in command]
+    except ValueError as error:
+        raise Invalid("invalid command: %s" % error) from error
+    if not argv or not argv[0]:
+        raise Invalid("a command needs an executable")
+    return argv
+
+
+def _capture(process, deadline, limit, output):
+    remaining = limit
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ, "stdout")
+        selector.register(process.stderr, selectors.EVENT_READ, "stderr")
+        while selector.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return "timeout"
+            for key, _ in selector.select(left):
+                chunk = os.read(key.fd, min(65536, remaining + 1))
+                if not chunk:
+                    selector.unregister(key.fileobj)
+                    continue
+                output[key.data].extend(chunk[:remaining])
+                if len(chunk) > remaining:
+                    return "output_limit"
+                remaining -= len(chunk)
+    try:
+        process.wait(timeout=max(0, deadline - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        return "timeout"
+    return None
+
+
+def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT, limit: int = OUTPUT_LIMIT) -> dict:
+    """Run a local process group with bounded wall time and captured output."""
+    command = command_argv(command)
+    started = time.monotonic()
+    try:
+        process = subprocess.Popen(
             command,
             cwd=str(cwd) if cwd else None,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            timeout=timeout,
+            start_new_session=True,
         )
-    except subprocess.TimeoutExpired:
-        return {
-            "exit_code": None,
-            "stdout": "",
-            "stderr": "timed out after %s seconds" % timeout,
-            "timed_out": True,
-        }
-    except OSError as error:
+    except (OSError, ValueError) as error:
         return {
             "exit_code": None,
             "stdout": "",
             "stderr": "%s: %s" % (command[0], error),
             "timed_out": False,
+            "error": "could not launch command",
+            "wall_seconds": time.monotonic() - started,
+            "stdout_bytes": 0, "stderr_bytes": 0,
         }
-
+    output = {"stdout": bytearray(), "stderr": bytearray()}
+    with process:
+        try:
+            stopped = _capture(process, started + timeout, limit, output)
+        finally:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+    errors = {"timeout": "timed out after %s seconds" % timeout,
+              "output_limit": "exceeded the %s byte combined output limit" % limit}
     return {
-        "exit_code": finished.returncode,
-        "stdout": finished.stdout.decode("utf-8", "replace"),
-        "stderr": finished.stderr.decode("utf-8", "replace"),
-        "timed_out": False,
+        "exit_code": process.returncode,
+        "stdout": output["stdout"].decode("utf-8", "replace"),
+        "stderr": output["stderr"].decode("utf-8", "replace"),
+        "timed_out": stopped == "timeout",
+        "error": errors.get(stopped),
+        "wall_seconds": time.monotonic() - started,
+        "stdout_bytes": len(output["stdout"]),
+        "stderr_bytes": len(output["stderr"]),
     }
 
 
@@ -139,8 +175,12 @@ def verdict_for(expect: dict, result: dict, read: dict = None):
         # `check_proof` refuses these on the way in. Refusing them here too
         # means a Proof built by hand cannot pass on a check nobody performed.
         return "error", "the expect block holds %s, which nothing checks" % ", ".join(unknown)
+    if result.get("error"):
+        return "error", result["error"]
     if result["timed_out"]:
         return "error", result["stderr"] or "the command timed out"
+    if result["exit_code"] is not None and result["exit_code"] < 0:
+        return "error", "the command stopped on signal %s" % -result["exit_code"]
     if result["exit_code"] is None:
         return "error", result["stderr"] or "the command could not run"
 

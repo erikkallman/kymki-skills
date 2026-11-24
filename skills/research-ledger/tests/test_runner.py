@@ -7,6 +7,8 @@ so it is tested as one.
 from __future__ import annotations
 
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -45,6 +47,27 @@ class Execute(unittest.TestCase):
         result = execute(["no-such-command-anywhere"], cwd=None, timeout=30)
         self.assertIsNone(result["exit_code"])
         self.assertIn("no-such-command-anywhere", result["stderr"])
+
+    def test_excess_output_is_bounded_and_cannot_pass(self):
+        ran = execute([sys.executable, "-c", "print('x' * 100000)"], limit=256)
+        self.assertEqual(len(ran["stdout"]), 256)
+        verdict, note = verdict_for({"stdout_contains": "x"}, ran)
+        self.assertEqual(verdict, "error")
+        self.assertIn("output limit", note)
+
+    def test_a_timeout_cleans_up_descendants_in_the_process_group(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "child-escaped"
+            child = "import time; from pathlib import Path; time.sleep(2); Path(%r).touch()" % str(marker)
+            parent = (
+                "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', %r]); "
+                "print('started', flush=True); time.sleep(10)"
+            ) % child
+            ran = execute([sys.executable, "-c", parent], timeout=1)
+            self.assertTrue(ran["timed_out"])
+            self.assertIn("started", ran["stdout"])
+            time.sleep(1.25)
+            self.assertFalse(marker.exists())
 
 
 def result(exit_code=0, stdout="", stderr="", timed_out=False):

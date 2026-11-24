@@ -11,7 +11,8 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from ledger.runner import execute, execution_review
+from ledger.environment import execution_review
+from ledger.runner import execute
 
 
 def readable(form, restatement, phrasing):
@@ -493,7 +494,7 @@ class Projections:
                 continue
             matched = True
             result = execute(row["wake_check"], cwd=self._path.parent, timeout=WAKE_TIMEOUT)
-            if result["exit_code"] == 0:
+            if result["exit_code"] == 0 and not result["error"]:
                 awake.append(entry)
             if approval is not None or len(awake) == cap:
                 break

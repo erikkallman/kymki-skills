@@ -64,8 +64,10 @@ keep resolving. Remaining release blockers for unattended use are:
   also checks copied objects and locators before running a Proof and when
   checking a Run's freshness. Process-kill tests cover retry after an ingest
   or purge stops between the file change and the database commit. A crash
-  can leave abandoned staging files or unpublished objects on disk. Cleanup
-  of these files still needs a policy.
+  can leave abandoned staging files or unpublished objects on disk. Clean
+  these up only with every writer stopped. Keep copied objects with a live
+  artifact row, and retry `purge` to remove files behind a tombstone. Treat
+  this procedure as logical cleanup of the ledger's copy.
 - The CLI and direct store writes now validate writer and session identities.
   Store methods whose records have no session field validate the writer.
   Argument errors, invalid claim files and failures opening a database
@@ -74,9 +76,11 @@ keep resolving. Remaining release blockers for unattended use are:
   matches the reviewed command, working directory, inputs and file hashes.
   `--trusted-local` keeps existing local scripts usable with explicit opt-in.
   Inspection launches no version commands. Older Runs with recorded tools
-  need a rerun to pin their tool files. An isolated runner is still required
-  for unattended execution. Capture stderr, wall time, cwd, exit status and
-  available resource accounting in the Run record.
+  need a rerun to pin their tool files. The local runner bounds wall time
+  and combined output and cleans up its process group. `show RUN` exposes
+  the working directory, wall time, exit signal, output byte counts and
+  stdout and stderr artifact IDs. An isolated runner is still required
+  for unattended execution.
 
 **Acceptance cases**
 

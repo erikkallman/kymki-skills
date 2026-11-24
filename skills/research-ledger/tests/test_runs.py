@@ -203,13 +203,25 @@ class Staleness(RunCase):
             [sys.executable, "-c", "pass"], tools=[[sys.executable, str(tool)]],
         ))
         run = self.led.run(proof, "agent-1", "s1")
-        with patch("ledger.environment.subprocess.run", side_effect=AssertionError("ran a command")):
+        with patch("subprocess.Popen", side_effect=AssertionError("ran a command")):
             self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
             self.assertEqual(self.led.dossier(self.hid)["computed_state"], "supported")
             tool.write_text("print('2.0')\n")
             state = self.led.run_state(run["seq"])
             self.assertEqual(state["state"], "stale")
             self.assertIn("tool files", state["reason"])
+
+    def test_execution_records_stderr_and_measured_use(self):
+        proof = self.record(self.execution(
+            [sys.executable, "-c", "import sys; sys.stderr.write('warning')"],
+        ))
+        run = self.led.run(proof, "agent-1", "s1")
+        details = json.loads(run["environment"])["execution"]
+        self.assertEqual(Path(details["cwd"]), self.path.parent.resolve())
+        self.assertGreater(details["wall_seconds"], 0)
+        self.assertIsNone(details["exit_signal"])
+        self.assertEqual(details["stderr_bytes"], 7)
+        self.assertEqual(self.led.read_artifact(details["stderr_digest"]), b"warning")
 
     def test_an_executed_run_goes_stale_when_an_input_is_purged(self):
         digest = self.led.add_bytes(b"input data", agent="agent-1", session="s1")
