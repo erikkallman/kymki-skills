@@ -74,8 +74,10 @@ class Sections(DossierCase):
         self.assertEqual(view["declared_state"], "open")
 
     def test_supporting_and_refuting_claims_are_separated(self):
-        self.claim("the residual falls below 1e-8", direction="supports")
-        self.claim("the memory use doubles", direction="refutes")
+        for body, direction in (("the residual falls below 1e-8", "supports"),
+                                ("the memory use doubles", "refutes")):
+            claim = self.claim(body, direction=direction)
+            self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
         view = self.led.dossier(self.hid)
         self.assertEqual(len(view["supporting"]), 1)
         self.assertEqual(len(view["refuting"]), 1)
@@ -92,14 +94,16 @@ class Sections(DossierCase):
 
     def test_a_broken_claim_is_listed(self):
         claim = self.claim("the residual falls below 1e-8")
-        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="agent-1", session="s1")
-        self.led.add_proof(
-            claim, {"kind": "execution", "body": {"command": FAILING, "expect": {"exit_code": 0}}},
-            agent="agent-1", session="s1",
-        )
-        self.led.run(self.led.proofs_of(claim)[-1]["id"], agent="agent-1", session="s1")
+        proof = self.led.add_proof(
+            claim, {"kind": "citation", "horizon_days": 30,
+                    "body": {"source": "notebook", "quote": "1e-8", "read_on": "2026-09-22"}},
+            agent="agent-1", session="s1")
+        self.led.attest(proof, "pass", "agent-1", "s1", note="first reading")
+        self.led.attest(proof, "fail", "agent-1", "s1", note="reading overturned")
         view = self.led.dossier(self.hid)
         self.assertEqual(len(view["broken"]), 1)
+        self.assertEqual(view["supporting"], [])
+        self.assertEqual(view["failed"][0]["verdict"], "fail")
 
     def test_a_retracted_claim_leaves_the_supporting_list(self):
         claim = self.claim("the residual falls below 1e-8")
@@ -138,18 +142,18 @@ class Sections(DossierCase):
     def test_a_quantity_claim_reads_as_its_restatement(self):
         self.quantity(3.2, 0.1)
         view = self.led.dossier(self.hid, agent="agent-2")
-        self.assertEqual(view["supporting"][0]["body"],
+        self.assertEqual(view["asserted"]["supports"][0]["body"],
                          "Solver A finishes case C in 3.2 s.")
 
     def test_the_stated_body_is_still_there_underneath(self):
         self.quantity(3.2, 0.1)
         view = self.led.dossier(self.hid)
-        self.assertIn("tolerance", view["supporting"][0]["stated"])
+        self.assertIn("tolerance", view["asserted"]["supports"][0]["stated"])
 
     def test_a_prose_claim_reads_as_itself(self):
         self.claim("the residual falls below 1e-8")
         view = self.led.dossier(self.hid)
-        self.assertEqual(view["supporting"][0]["body"], "the residual falls below 1e-8")
+        self.assertEqual(view["asserted"]["supports"][0]["body"], "the residual falls below 1e-8")
 
     def test_the_dossier_asks_for_one_readback(self):
         self.claim("the residual falls below 1e-8")
@@ -195,6 +199,29 @@ class SupportMeansEvidence(DossierCase):
         self.assertEqual(view["counts"]["supports"], 1)
         self.assertEqual(view["evidence"]["supports"], 0)
         self.assertEqual(view["computed_state"], "open")
+        self.assertEqual(view["inactive"][0]["state"], "retracted")
+        self.assertEqual(self.led.grade(claim)["agents"], 0)
+
+    def test_a_superseded_claim_does_not_count(self):
+        claim = self.proved()
+        replacement = self.claim("the residual falls below 1e-9")
+        self.led.supersede(replacement, claim, "agent-1", "s1", reason="refined bound")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["supporting"], [])
+        self.assertEqual(view["evidence"]["supports"], 0)
+        self.assertEqual(view["inactive"][0]["state"], "superseded")
+
+    def test_an_aged_measurement_is_historical(self):
+        claim = self.claim(
+            "The gauge read 2 bars.",
+            proof={"kind": "measurement",
+                   "body": {"procedure": "read the gauge", "observed_at": "2026-09-22"}},
+        )
+        proof = self.led.proofs_of(claim)[0]["id"]
+        self.led.attest(proof, "pass", "agent-1", "s1", note="gauge log")
+        view = self.led.dossier(self.hid)
+        self.assertEqual(view["aged"][0]["claim"], claim)
+        self.assertEqual(view["evidence"]["supports"], 0)
 
     def test_a_claim_whose_only_run_failed_does_not_count(self):
         claim = self.claim(
@@ -317,8 +344,8 @@ class Bounds(DossierCase):
         self.bulk(12)
         self.bulk(12, direction="refutes", subject="memory")
         view = self.led.dossier(self.hid, cap=5)
-        self.assertEqual(len(view["supporting"]), 5)
-        self.assertEqual(len(view["refuting"]), 5)
+        self.assertEqual(len(view["asserted"]["supports"]), 5)
+        self.assertEqual(len(view["asserted"]["refutes"]), 5)
         self.assertEqual(len(view["unproven"]), 5)
 
     def test_the_counts_still_report_the_whole_store(self):

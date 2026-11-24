@@ -96,27 +96,36 @@ class Projections:
             is not None
         )
 
+    def _proof_history(self, claim):
+        return [(proof, self.runs(proof["id"])) for proof in self.proofs_of(claim)]
+
+    @staticmethod
+    def _has_regression(history):
+        for _, runs in history:
+            verdicts = [run["verdict"] for run in runs if run["verdict"] in ("pass", "fail")]
+            if verdicts and verdicts[-1] == "fail" and "pass" in verdicts:
+                return True
+        return False
+
     def is_broken(self, claim: str) -> bool:
-        """Did a Proof of this Claim pass, and then a later Run fail?"""
-        row = self._conn.execute(
-            "SELECT 1 FROM runs passed JOIN runs failed "
-            "ON failed.seq > passed.seq "
-            "WHERE passed.verdict = 'pass' AND failed.verdict = 'fail' "
-            "AND passed.proof_id IN (SELECT id FROM proofs WHERE claim_id = ?) "
-            "AND failed.proof_id IN (SELECT id FROM proofs WHERE claim_id = ?) LIMIT 1",
-            (claim, claim),
-        ).fetchone()
-        return row is not None
+        """Did a previously passing Proof fail without a later pass?"""
+        return self._has_regression(self._proof_history(claim))
 
     def grade(self, claim: str, memo: dict = None) -> dict:
         """Three facts, never one score. See docs/adr for why a score would lie."""
+        history = self._proof_history(claim) if self.claim_state(claim) == "current" else ()
+        return self._grade_history(history, memo)
+
+    def _grade_history(self, history, memo):
         agents = set()
         kinds = set()
-        for proof in self.proofs_of(claim):
-            for run in self.runs(proof["id"]):
+        for proof, runs in history:
+            for run in reversed(runs):
+                if run["verdict"] == "fail":
+                    break
                 if run["verdict"] != "pass":
                     continue
-                if self.run_state(run["seq"], memo)["state"] == "stale":
+                if self.run_state(run["seq"], memo)["state"] != "fresh":
                     continue
                 agents.add(run["ran_by"])
                 kinds.add(proof["kind"])
@@ -126,13 +135,13 @@ class Projections:
                 strongest = kind
         return {"strongest": strongest, "agents": len(agents), "kinds": len(kinds)}
 
-    def summary_of(self, claim: str, memo: dict = None) -> dict:
+    def summary_of(self, claim: str, memo: dict = None, *, grade=None) -> dict:
         return {
             "claim": claim,
             "body": self.reads_as(claim),
             "stated": self.current_phrasing(claim),
             "names": self.names_of(claim),
-            "grade": self.grade(claim, memo),
+            "grade": grade if grade is not None else self.grade(claim, memo),
             # An execution proof nobody has run establishes nothing, so a claim
             # carrying only those grades at zero. That is right and it reads
             # exactly like failure. This says which it is, and what to do.
@@ -287,49 +296,50 @@ class Projections:
         # One memo for the whole read, so a Run's state is worked out once.
         states = {}
         counts = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
-        # `counts` is what Agents asserted. `evidence` is what stands up: a
-        # Claim nobody retracted, holding at least one fresh passing Run. The
-        # computed state reads this one, because a retracted or unrun Claim
-        # asserting support is not support.
+        # Assertion counts describe the record. The evidence view uses grades.
         evidence = {"supports": 0, "refutes": 0, "neutral": 0, "disputed": 0}
+        asserted = {direction: [] for direction in counts}
+        inactive, failed, aged = [], [], []
         supporting, refuting, disputed, unproven, broken, stale = [], [], [], [], [], []
 
-        for claim in self.claims_bearing_on(hypothesis):
+        claims = self.claims_bearing_on(hypothesis)
+        for claim in claims:
             directions = self.directions_on(claim, hypothesis)
-            retracted = self.is_retracted(claim)
-            if len(directions) > 1:
-                counts["disputed"] += 1
-                if not retracted:
-                    disputed.append(
-                        dict(self.summary_of(claim, states), directions=sorted(directions))
-                    )
-                continue
-            direction = directions.pop()
+            direction = "disputed" if len(directions) > 1 else next(iter(directions))
             counts[direction] += 1
-            if retracted:
+            lifecycle = self.claim_state(claim)
+            history = self._proof_history(claim) if lifecycle == "current" else ()
+            grade = self._grade_history(history, states)
+            summary = dict(self.summary_of(claim, grade=grade), directions=sorted(directions))
+            if lifecycle != "current":
+                if len(inactive) < cap:
+                    inactive.append(dict(summary, state=lifecycle))
                 continue
-
-            summary = self.summary_of(claim, states)
-            if summary["grade"]["agents"] >= 1:
+            if len(asserted[direction]) < cap:
+                asserted[direction].append(summary)
+            if grade["agents"]:
                 evidence[direction] += 1
-            if direction == "supports":
-                supporting.append(summary)
-            elif direction == "refutes":
-                refuting.append(summary)
-
-            proofs = self.proofs_of(claim)
-            if not any(self.runs(proof["id"]) for proof in proofs):
+                if direction == "supports":
+                    supporting.append(summary)
+                elif direction == "refutes":
+                    refuting.append(summary)
+            if direction == "disputed":
+                disputed.append(summary)
+            if not any(runs for _, runs in history):
                 unproven.append(summary)
-            if self.is_broken(claim):
+            if self._has_regression(history):
                 broken.append(summary)
-            for proof in proofs:
-                for run in self.runs(proof["id"]):
+            for proof, runs in history:
+                for run in runs:
                     state = self.run_state(run["seq"], states)
-                    if state["state"] == "stale":
-                        stale.append(
-                            {"claim": claim, "run": run["seq"], "kind": proof["kind"],
-                             "reason": state["reason"]}
-                        )
+                    item = {"claim": claim, "run": run["seq"], "kind": proof["kind"],
+                            "reason": state["reason"]}
+                    if run["verdict"] in ("fail", "error", "inconclusive") and len(failed) < cap:
+                        failed.append(dict(item, verdict=run["verdict"], reason=run["note"]))
+                    if state["state"] == "stale" and len(stale) < cap:
+                        stale.append(item)
+                    if state["state"] == "aged" and len(aged) < cap:
+                        aged.append(dict(item, age_days=state["age_days"]))
 
         def by_strength(item):
             grade = item["grade"]
@@ -357,6 +367,10 @@ class Projections:
             and declared != computed,
             "counts": counts,
             "evidence": evidence,
+            "asserted": asserted,
+            "inactive": inactive,
+            "failed": failed,
+            "aged": aged,
             "supporting": supporting[:cap],
             "refuting": refuting[:cap],
             "disputed": disputed[:cap],
@@ -374,7 +388,7 @@ class Projections:
                     )
                 ],
                 "candidates": self.contradiction_candidates(
-                    self.claims_bearing_on(hypothesis), cap=cap
+                    claims, cap=cap
                 ),
             },
             "readback_due": self.readback_due(hypothesis, agent) if agent else None,

@@ -137,10 +137,11 @@ class Story(unittest.TestCase):
     # -- session two, cold, weeks later ------------------------------------
 
     def test_a_cold_agent_reads_the_dead_end_and_does_not_repeat_it(self):
-        self.record(
+        claim = self.record(
             "probing solver A with tolerance 1e-6 leaves the residual above 1e-8",
             agent="ada", session="monday", direction="refutes",
         )
+        self.led.run(self.led.proofs_of(claim)[0]["id"], agent="ada", session="monday")
         view = self.led.dossier(self.hypothesis, agent="bo")
         told = " ".join(item["body"] for item in view["refuting"])
         self.assertIn("tolerance 1e-6", told)
@@ -242,7 +243,8 @@ class Story(unittest.TestCase):
         self.led.run(broken, agent="bo", session="thursday")
 
         view = self.led.dossier(self.hypothesis, agent="bo")
-        self.assertEqual(len(view["broken"]), 1)
+        self.assertEqual(view["broken"], [])
+        self.assertEqual(len(view["failed"]), 1)
         self.assertFalse(self.led.is_retracted(claim))
         self.assertEqual(len(view["supporting"]), 1)
 

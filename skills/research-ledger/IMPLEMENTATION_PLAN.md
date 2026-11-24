@@ -42,11 +42,16 @@ Names in new Claim IDs, and derives computed state from qualifying evidence.
 Existing numeric Proofs keep their legacy read semantics. Existing Claim IDs
 keep resolving. Remaining release blockers for unattended use are:
 
-- Make Dossier evidence lists and grades agree with eligibility. Define how
-  later failures affect the same Proof, preserve independent corroboration,
-  and show asserted, unrun, failed, broken, stale, aged and retracted history.
-  Require currently qualifying grounds for supported and refuted transitions.
-  Keep withdrawal explicit and show when a prior declaration loses support.
+- Dossier evidence lists and grades now use fresh passing Runs. A failure
+  ends the earlier passes for that Proof. A later fresh pass can qualify
+  again. Independent Proofs retain their grades. Aged Measurements and
+  inactive Claims remain visible as history. Consumers that used
+  `supporting` or `refuting` to read assertions should use
+  `asserted.supports` or `asserted.refutes`. The `counts` fields keep their
+  original meaning.
+- Require currently qualifying grounds for supported and refuted
+  transitions. Keep withdrawal explicit and show when a prior declaration
+  loses support.
 - Record assertion and artifact observation provenance separately from Claim
   identity and content digests. Audit scope and identity conflicts against
   existing stores before changing keys. Preserve available legacy provenance.

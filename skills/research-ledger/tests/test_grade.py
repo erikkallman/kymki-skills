@@ -127,14 +127,14 @@ class Broken(GradeCase):
         claim = self.claim()
         proof = self.led.proofs_of(claim)[0]["id"]
         self.led.run(proof, agent="agent-1", session="s1")
-        self.led.add_proof(
-            claim,
-            {"kind": "execution", "body": {"command": FAILING, "expect": {"exit_code": 0}}},
-            agent="agent-1", session="s1",
-        )
-        broken = self.led.proofs_of(claim)[-1]["id"]
-        self.led.run(broken, agent="agent-1", session="s1")
+        citation = self.led.add_proof(claim, self.citation(), "agent-1", "s1")
+        self.led.attest(citation, "pass", "agent-2", "s2", note="looked up")
+        self.led.attest(citation, "fail", "agent-2", "s2", note="contrary reading")
         self.assertTrue(self.led.is_broken(claim))
+        self.assertEqual(self.led.grade(claim), {"strongest": "execution", "agents": 1, "kinds": 1})
+        self.led.attest(citation, "pass", "agent-3", "s3", note="verified again")
+        self.assertFalse(self.led.is_broken(claim))
+        self.assertEqual(self.led.grade(claim), {"strongest": "execution", "agents": 2, "kinds": 2})
 
     def test_a_claim_that_only_ever_passed_is_not_broken(self):
         claim = self.claim()
