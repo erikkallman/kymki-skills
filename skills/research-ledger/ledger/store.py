@@ -26,6 +26,7 @@ from pathlib import Path
 
 from ledger.environment import WatchTooLarge, code_in, execution_review, hash_file, tool_files, watch_paths
 from ledger.environment import fingerprint as environment_fingerprint
+from ledger import isolation
 from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, OUTPUT_LIMIT, execute, verdict_for
 from ledger.validate import Invalid, check_claim, check_proof, check_relevance, check_timeout, fold
@@ -1070,6 +1071,7 @@ class Ledger(Projections):
         restatement: str = None,
         cwd=None,
         timeout: int = None,
+        isolated: bool = False,
     ) -> dict:
         """Write a Claim and run its Proof in one call.
 
@@ -1086,6 +1088,8 @@ class Ledger(Projections):
                 % proof.get("kind")
             )
         check_timeout(timeout)
+        if isolated:
+            self.review_execution("execution", proof["body"], cwd=cwd, timeout=timeout, isolated=True)
         claim = self.record(
             form=form,
             body=body,
@@ -1099,7 +1103,8 @@ class Ledger(Projections):
             restatement=restatement,
         )
         identifier = proof_id(claim, proof["kind"], proof["body"])
-        run = self.run(identifier, agent=agent, session=session, cwd=cwd, timeout=timeout)
+        run = self.run(identifier, agent=agent, session=session, cwd=cwd, timeout=timeout,
+                       isolated=isolated)
         return {"claim": claim, "proof": identifier, "run": run}
 
     def _require_token(self, conn, token: str, agent: str) -> None:
@@ -1383,25 +1388,33 @@ class Ledger(Projections):
             cache=self._env_cache, recorded_tools=recorded_tools,
         )
 
-    def review_execution(self, kind, body, cwd=None, timeout=None, **scope):
+    def review_execution(self, kind, body, cwd=None, timeout=None, *, isolated=False, **scope):
         if kind != "execution":
             raise Invalid("only an execution proof can run")
         check_timeout(timeout)
         check_timeout(body.get("timeout_seconds"))
+        seconds = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
+        if isolated:
+            if cwd is not None:
+                raise Invalid("isolated execution uses /work as its working directory")
+            request = dict(isolation.plan(body, seconds), database=str(self._path.resolve()),
+                           proof_body=body, **scope)
+            payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
         try:
             watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
         except WatchTooLarge as error:
             raise Invalid(str(error)) from error
         return execution_review(
             body["command"], cwd or self._path.parent,
-            timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT,
+            seconds,
             database=str(self._path.resolve()), proof_body=body, watch=watched,
             tool_files=tool_files(body.get("tools", ()), cwd=Path.cwd()),
             **scope,
         )
 
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
-            require_lease: bool = True):
+            require_lease: bool = True, *, isolated: bool = False):
         """Execute an execution Proof and record what happened.
 
         There is no verdict parameter, and there will not be one. An Agent that
@@ -1426,6 +1439,11 @@ class Ledger(Projections):
         check_timeout(body.get("timeout_seconds"))
         timeout = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
         work_dir = Path(cwd) if cwd else self._path.parent
+        sandbox = None
+        if isolated:
+            if cwd is not None:
+                raise Invalid("isolated execution uses /work as its working directory")
+            sandbox = isolation.plan(body, timeout)
 
         lease = None
         if require_lease:
@@ -1444,13 +1462,15 @@ class Ledger(Projections):
                 inputs=inputs,
                 tools=body.get("tools", ()),
                 cwd=self._path.parent,
-                code=code_in(body["command"], cwd=work_dir),
+                code=sandbox["runtime_files"] if sandbox else code_in(body["command"], cwd=work_dir),
                 watch=watched,
             )
             if body.get("tools"):
                 record["tool_cwd"] = tool_cwd
                 record["tool_files"] = pinned_tools
-            unusable = [problem for name in inputs if (problem := self._artifact_problem(name))]
+            unusable = [] if sandbox else [
+                problem for name in inputs if (problem := self._artifact_problem(name))
+            ]
             result = None
             if too_large is not None:
                 # A Proof that cannot be pinned cannot be tested, and an error
@@ -1461,13 +1481,18 @@ class Ledger(Projections):
                 verdict = "error"
                 note = "; ".join(unusable)
             else:
-                result = execute(body["command"], cwd=work_dir, timeout=timeout)
-                verdict, note = verdict_for(body["expect"], result, body.get("read"))
+                try:
+                    result = (isolation.run(sandbox, self._read_isolated_input) if sandbox
+                              else execute(body["command"], cwd=work_dir, timeout=timeout))
+                    verdict, note = verdict_for(body["expect"], result, body.get("read"))
+                except (Invalid, LedgerError, OSError) as error:
+                    verdict, note = "error", str(error)
 
             output = None
             if result is not None:
                 details = {
-                    "cwd": str(work_dir.resolve()),
+                    "cwd": sandbox["cwd"] if sandbox else str(work_dir.resolve()),
+                    "mode": sandbox["mode"] if sandbox else "trusted-local",
                     "wall_seconds": result["wall_seconds"],
                     "exit_signal": -result["exit_code"] if (result["exit_code"] or 0) < 0 else None,
                     "stdout_bytes": result["stdout_bytes"],
@@ -1596,6 +1621,14 @@ class Ledger(Projections):
             # The code the Proof ran, checked before the general fingerprint so
             # the reason names the file rather than saying the environment moved.
             captured = json.loads(run["environment"] or "{}")
+            execution = captured.get("execution") or {}
+            if execution.get("mode") == "bubblewrap":
+                try:
+                    current_runtime = isolation.plan(body, DEFAULT_TIMEOUT)["runtime_files"]
+                except (Invalid, OSError) as error:
+                    return answer("stale", str(error))
+                if current_runtime != captured.get("code"):
+                    return answer("stale", "the isolated runtime changed since this run")
             if body.get("tools"):
                 if "tool_files" not in captured:
                     return answer("stale", "the run did not pin its tool files")
@@ -1843,6 +1876,18 @@ class Ledger(Projections):
         if not target.exists():
             raise LedgerError("%s is recorded as copied but its object is gone" % digest)
         return target.read_bytes()
+
+    def _read_isolated_input(self, digest, remaining):
+        state = self.artifact_state(digest)
+        if state == "inline":
+            artifact = self.artifact(digest)
+            if artifact["size_bytes"] > remaining:
+                raise Invalid("isolated proof inputs exceed the combined size limit")
+            return self.read_artifact(digest)
+        if state == "file":
+            with self.object_path(digest).open("rb") as handle:
+                return handle.read(remaining + 1)
+        raise Invalid("isolated input %s must have a stored copy" % digest)
 
     def rehash(self, digest: str) -> bool:
         """Does the Artifact still hash to the name it was given?"""

@@ -56,7 +56,7 @@ def needs_writer(args):
     if args.command == "status":
         return args.set is not None
     if args.command in {"run", "observe"}:
-        return bool(args.approve_local or args.trusted_local)
+        return bool(args.approve_local or args.approve_isolated or args.trusted_local)
     return args.command not in {"init", "dossier", "list", "wake", "show", "leases", "grade", "queue"}
 
 
@@ -202,12 +202,18 @@ def command_record(led, args):
     return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
 
 
-def review_local(args, review):
-    if args.approve_local is None:
+def wants_isolation(args):
+    return args.isolated or args.approve_isolated is not None
+
+
+def review_result(args, review):
+    approval = args.approve_isolated if wants_isolation(args) else args.approve_local
+    if approval is None:
         return review
-    if args.approve_local != review["approval"]:
+    if approval != review["approval"]:
         raise LedgerError("approval does not match the current execution request")
-    args.cwd = Path(review["execution"]["cwd"])
+    if not wants_isolation(args):
+        args.cwd = Path(review["execution"]["cwd"])
     args.timeout = review["execution"]["timeout_seconds"]
     return None
 
@@ -216,15 +222,16 @@ def command_observe(led, args):
     draft = _as_claim(_record_fields(args))
     if not args.trusted_local:
         prepared = led._prepare(draft)
-        review = review_local(args, led.review_execution(
+        review = review_result(args, led.review_execution(
             prepared["kind"], prepared["proof_body"], cwd=args.cwd, timeout=args.timeout,
-            operation="observe", draft=draft,
+            operation="observe", draft=draft, isolated=wants_isolation(args),
         ))
         if review is not None:
             return review
     seen = led.observe(
         cwd=args.cwd,
         timeout=args.timeout,
+        isolated=wants_isolation(args),
         **dict(draft, **who(args))
     )
     return {"claim": seen["claim"], "proof": seen["proof"], "run": plain(seen["run"])}
@@ -242,13 +249,14 @@ def command_run(led, args):
         proof = led.proof(args.proof)
         if proof is None:
             raise LedgerError("no proof %s in this ledger" % args.proof)
-        review = review_local(args, led.review_execution(
+        review = review_result(args, led.review_execution(
             proof["kind"], json.loads(proof["body"]), cwd=args.cwd, timeout=args.timeout,
-            operation="run", proof=proof["id"], author=proof["added_by"],
+            operation="run", proof=proof["id"], author=proof["added_by"], isolated=wants_isolation(args),
         ))
         if review is not None:
             return review
-    row = led.run(args.proof, cwd=args.cwd, timeout=args.timeout, **who(args))
+    row = led.run(args.proof, cwd=args.cwd, timeout=args.timeout, isolated=wants_isolation(args),
+                  **who(args))
     return {"run": plain(row)}
 
 
@@ -505,12 +513,17 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--horizon-days", dest="horizon_days", type=int)
         parser.add_argument("--token")
 
-    def local_execution_flags(parser):
+    def local_execution_flags(parser, isolated=False):
         choices = parser.add_mutually_exclusive_group()
         choices.add_argument("--approve-local", metavar="APPROVAL",
                              help="run the reviewed request with local user privileges")
         choices.add_argument("--trusted-local", action="store_true",
                              help="run commands from a locally trusted caller")
+        if isolated:
+            choices.add_argument("--isolated", action="store_true",
+                                 help="preview a Linux Bubblewrap execution")
+            choices.add_argument("--approve-isolated", metavar="APPROVAL",
+                                 help="run the reviewed request inside Linux Bubblewrap")
 
     record = sub.add_parser("record")
     claim_arguments(record)
@@ -520,7 +533,7 @@ def build_parser() -> argparse.ArgumentParser:
     claim_arguments(observe)
     observe.add_argument("--timeout", type=int)
     observe.add_argument("--cwd", type=Path)
-    local_execution_flags(observe)
+    local_execution_flags(observe, isolated=True)
     observe.set_defaults(run=command_observe)
 
     proof = sub.add_parser("proof")
@@ -535,7 +548,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("proof")
     run_parser.add_argument("--timeout", type=int)
     run_parser.add_argument("--cwd", type=Path)
-    local_execution_flags(run_parser)
+    local_execution_flags(run_parser, isolated=True)
     run_parser.set_defaults(run=command_run)
 
     attest = sub.add_parser("attest")

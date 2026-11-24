@@ -60,7 +60,8 @@ def _capture(process, deadline, limit, output):
     return None
 
 
-def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT, limit: int = OUTPUT_LIMIT) -> dict:
+def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT, limit: int = OUTPUT_LIMIT,
+            *, pass_fds=(), env=None) -> dict:
     """Run a local process group with bounded wall time and captured output."""
     command = command_argv(command)
     started = time.monotonic()
@@ -72,6 +73,8 @@ def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT, limit: int = OUTP
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
+            pass_fds=pass_fds,
+            env=env,
         )
     except (OSError, ValueError) as error:
         return {

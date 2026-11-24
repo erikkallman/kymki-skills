@@ -79,8 +79,16 @@ keep resolving. Remaining release blockers for unattended use are:
   need a rerun to pin their tool files. The local runner bounds wall time
   and combined output and cleans up its process group. `show RUN` exposes
   the working directory, wall time, exit signal, output byte counts and
-  stdout and stderr artifact IDs. An isolated runner is still required
-  for unattended execution.
+  stdout and stderr artifact IDs. On Linux, `run` and `observe` accept
+  `--isolated` for preview and `--approve-isolated APPROVAL` to execute
+  through Bubblewrap. The isolated runner starts with a minimal environment,
+  a private network namespace, and read-only mounts for system tools and
+  declared Artifact bytes. It exposes each stored input at
+  `/inputs/sha256:HEX` and uses bounded temporary storage at `/work` and
+  `/tmp`. Wake checks still require local approval. Verify the integrated
+  runner on a Bubblewrap host before enabling unattended use. Run
+  `LEDGER_TEST_ISOLATION=1 python3 -m unittest discover -s tests -p test_isolation.py`
+  from the skill directory.
 
 **Acceptance cases**
 
