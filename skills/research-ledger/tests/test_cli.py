@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -88,6 +89,53 @@ class Walkthrough(CliCase):
         self.assertIn("token", self.ledger("search", "anything"))
         self.assertIn("wake", self.ledger("wake"))
         self.assertIn("status", self.ledger("status", hypothesis))
+
+
+class StructuredRefusals(CliCase):
+    def test_bad_arguments_and_bad_claim_files_are_structured(self):
+        broken = Path(self.dir.name) / "broken.json"
+        broken.write_text("[null]")
+        cases = [
+            ("record",),
+            ("hypothesis", "--unknown"),
+            ("record", "--from", broken),
+            ("record", "--from", broken.with_suffix(".missing")),
+            ("hypothesis", "--statement", " ", "--falsifier", "otherwise"),
+        ]
+        for args in cases:
+            with self.subTest(args=args):
+                self.assertEqual(self.ledger(*args, expect=2)["refused"], "structure")
+        self.assertEqual(self.ledger("list")["total"], 0)
+
+    def test_reads_need_no_identity_and_mutations_reject_missing_identity(self):
+        env = dict(os.environ)
+        env.pop("LEDGER_AGENT", None)
+        env.pop("LEDGER_SESSION", None)
+        command = [sys.executable, "-m", "ledger", "--db", str(self.db)]
+
+        def run(*args, expect):
+            result = subprocess.run(command + list(args), cwd=ROOT, env=env, capture_output=True)
+            self.assertEqual(result.returncode, expect, result.stderr)
+            return json.loads(result.stdout)
+
+        args = ("hypothesis", "--statement", "a claim", "--falsifier", "an outcome")
+        self.assertEqual(run(*args, expect=2)["refused"], "structure")
+        self.assertEqual(
+            run("--agent", "a", "--session", " ", *args, expect=2)["refused"], "structure"
+        )
+        self.assertEqual(run("list", expect=0)["total"], 0)
+
+    def test_unknown_hypotheses_and_invalid_database_are_structured(self):
+        for command in ("dossier", "status"):
+            self.assertEqual(self.ledger(command, "h_missing", expect=3)["refused"], "state")
+        path = Path(self.dir.name) / "invalid.db"
+        path.write_text("invalid database contents")
+        result = subprocess.run(
+            [sys.executable, "-m", "ledger", "--db", str(path), "list"],
+            cwd=ROOT, capture_output=True,
+        )
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(json.loads(result.stdout)["refused"], "schema")
 
 
 class ObserveThroughTheCli(CliCase):

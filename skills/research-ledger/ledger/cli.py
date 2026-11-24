@@ -42,6 +42,22 @@ def emit(value) -> int:
     return 0
 
 
+def refuse(category, error, code) -> int:
+    print(json.dumps({"error": str(error), "refused": category}))
+    return code
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Invalid(message)
+
+
+def needs_writer(args):
+    if args.command == "status":
+        return args.set is not None
+    return args.command not in {"init", "dossier", "list", "wake", "show", "leases", "grade", "queue"}
+
+
 def who(args):
     return {"agent": args.agent, "session": args.session}
 
@@ -58,11 +74,14 @@ def command_hypothesis(led, args):
 
 
 def command_status(led, args):
+    current = led.status(args.hypothesis)
+    if current is None:
+        raise LedgerError("no hypothesis %s in this ledger" % args.hypothesis)
     if args.set is None:
-        return {"status": plain(led.status(args.hypothesis))}
+        return {"status": plain(current)}
     parent = args.parent
     if parent is None:
-        parent = led.status(args.hypothesis)["seq"]
+        parent = current["seq"]
     led.declare_status(
         args.hypothesis, args.set, parent, args.agent, args.session,
         reason=args.reason, wake_when=args.wake_when, wake_check=args.wake_check,
@@ -89,6 +108,8 @@ def _one_claim(given, source) -> dict:
     A field the command drops in silence costs you the field and says nothing,
     which is worse than a refusal you can read.
     """
+    if not isinstance(given, dict):
+        raise Invalid("%s must hold a claim object" % source)
     unknown = sorted(set(given) - set(RECORD_FIELDS))
     if unknown:
         raise Invalid(
@@ -105,6 +126,8 @@ def _one_claim(given, source) -> dict:
     fields = {name: given.get(name) for name in RECORD_FIELDS}
     if isinstance(fields["names"], str):
         fields["names"] = [fields["names"]]
+    if not isinstance(fields["names"], list):
+        raise Invalid("%s needs names as a list" % source)
     return fields
 
 
@@ -120,30 +143,24 @@ def _record_fields(args) -> dict:
     if args.source is None:
         fields = {name: getattr(args, name, None) for name in RECORD_FIELDS}
         fields["names"] = args.name
+        if args.form is None or args.body is None or args.proof_body is None:
+            raise Invalid("provide --form, --body and --proof-body or use --from")
         fields["body"] = args.body if args.form == "prose" else json.loads(args.body)
         fields["proof_body"] = json.loads(args.proof_body)
         return fields
 
-    with open(args.source) as handle:
-        given = json.load(handle)
+    given = _load_claim_file(args.source)
     if isinstance(given, list):
-        raise Invalid("%s holds several claims; read it with _record_batch" % args.source)
+        raise Invalid("%s holds several claims; use record to write a batch" % args.source)
     return _one_claim(given, args.source)
 
 
-def _record_batch(args):
-    """Every claim in the file, or None when the file holds only one.
-
-    A list is the whole point: python starts once and the claims share one
-    commit, instead of paying both per claim.
-    """
-    if args.source is None:
-        return None
-    with open(args.source) as handle:
-        given = json.load(handle)
-    if not isinstance(given, list):
-        return None
-    return [_one_claim(claim, args.source) for claim in given]
+def _load_claim_file(source):
+    try:
+        with open(source, encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError) as error:
+        raise Invalid("cannot read claims from %s: %s" % (source, error)) from error
 
 
 def _as_claim(fields) -> dict:
@@ -168,13 +185,17 @@ def command_record(led, args):
     The shape mirrors what you handed in, so no key ever carries two kinds and
     a caller that passes one claim reads the same key it always did.
     """
-    batch = _record_batch(args)
-    if batch is not None:
-        written = led.record_many([_as_claim(f) for f in batch], **who(args))
-        proofs = [row for claim in written for row in plain(led.proofs_of(claim))]
-        return {"claims": written, "proofs": proofs}
+    if args.source is not None:
+        given = _load_claim_file(args.source)
+        if isinstance(given, list):
+            batch = [_as_claim(_one_claim(item, args.source)) for item in given]
+            written = led.record_many(batch, **who(args))
+            proofs = [row for claim in written for row in plain(led.proofs_of(claim))]
+            return {"claims": written, "proofs": proofs}
+        fields = _one_claim(given, args.source)
+    else:
+        fields = _record_fields(args)
 
-    fields = _record_fields(args)
     claim = led.record(**dict(_as_claim(fields), **who(args)))
     return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
 
@@ -404,7 +425,7 @@ def command_queue(led, args):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ledger", description=__doc__)
+    parser = JsonArgumentParser(prog="ledger", description=__doc__)
     parser.add_argument("--db", required=True, type=Path)
     parser.add_argument("--agent", default=os.environ.get("LEDGER_AGENT"))
     parser.add_argument("--session", default=os.environ.get("LEDGER_SESSION"))
@@ -587,23 +608,26 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    try:
+        args = build_parser().parse_args(argv)
+        if needs_writer(args) and not all((value or "").strip() for value in (args.agent, args.session)):
+            raise Invalid("this command needs nonblank --agent and --session")
+    except Invalid as error:
+        return refuse("structure", error, 2)
     try:
         led = Ledger.create(args.db) if args.command == "init" else Ledger.open(args.db)
     except LedgerError as error:
-        print(json.dumps({"error": str(error), "refused": "ledger"}))
-        return 1
+        return refuse("ledger", error, 1)
+    except sqlite3.DatabaseError as error:
+        return refuse("schema", error, 4)
     try:
         return emit(args.run(led, args))
-    except Invalid as error:
-        print(json.dumps({"error": str(error), "refused": "structure"}))
-        return 2
-    except LedgerError as error:
-        print(json.dumps({"error": str(error), "refused": "state"}))
-        return 3
+    except (Invalid, json.JSONDecodeError) as error:
+        return refuse("structure", error, 2)
+    except (LedgerError, LookupError, OSError) as error:
+        return refuse("state", error, 3)
     except sqlite3.DatabaseError as error:
-        print(json.dumps({"error": str(error), "refused": "schema"}))
-        return 4
+        return refuse("schema", error, 4)
     finally:
         led.close()
 

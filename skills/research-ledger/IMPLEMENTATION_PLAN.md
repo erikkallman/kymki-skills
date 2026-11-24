@@ -55,8 +55,10 @@ keep resolving. Remaining release blockers for unattended use are:
 - Stage copied objects atomically from the bytes used to compute their digest.
   Exercise all storage modes, including lost or changed locators, and test that
   ingestion, retry and purge remain consistent after interruption.
-- Require nonblank writer and session identities on mutation paths and return
-  structured refusals for parser and store errors.
+- The CLI now requires nonblank writer and session identities on mutation
+  paths. Argument errors, invalid claim files and failures opening a database
+  return structured refusals. Check the remaining direct store write paths
+  for consistent identity validation.
 - Apply the ADR execution policy to `run`, `observe` and wake checks.
   Bind approval to the exact execution request, enforce isolation for
   unattended execution, and preserve stderr, wall time, cwd, exit status and

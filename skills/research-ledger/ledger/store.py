@@ -586,6 +586,10 @@ class Ledger(Projections):
     # -- hypotheses --------------------------------------------------------
 
     def add_hypothesis(self, statement: str, falsifier: str, agent: str, session: str) -> str:
+        for field, value in (("statement", statement), ("falsifier", falsifier),
+                             ("agent", agent), ("session", session)):
+            if not isinstance(value, str) or not value.strip():
+                raise Invalid("a hypothesis needs a nonblank %s" % field)
         identifier = hypothesis_id(statement)
         with self._write() as conn:
             conn.execute(
