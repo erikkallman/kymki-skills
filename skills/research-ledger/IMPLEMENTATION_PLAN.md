@@ -1,14 +1,197 @@
-# Ledger implementation plan
+# Research Ledger roadmap and implementation record
 
 A store where several Agents record small verifiable Claims against a
 Hypothesis, work at different times, and never overwrite each other.
 
-The vocabulary is in [CONTEXT.md](./CONTEXT.md). The decisions and what they cost
-are in [docs/adr](./docs/adr). This file holds only the build order.
+The vocabulary is in [CONTEXT.md](./CONTEXT.md) and decisions are in
+[docs/adr](./docs/adr). The roadmap below governs new work. The numbered
+stages preserve the implementation record.
 
-`EVALUATION.md` argued for a six-type graph. The grilling session cut it to
-seven record types and moved the questions into Hypotheses. Keep the memo: it
-records what the design looked like before that cut.
+`EVALUATION.md` argued for a six-type graph. The design review reduced it to
+seven record types and moved questions into Hypotheses. The memo records the
+earlier design.
+
+## Forward plan
+
+The [boundary decision](docs/adr/0018-keep-research-coordination-outside-the-ledger.md)
+keeps the ledger independently usable and places research control in a
+proposed sibling component. Preserve the Claim–Proof–Run split, append-only
+history, same-machine concurrency and crash recovery.
+
+### Phase 0 — Establish the baseline
+
+The boundary ADR records the architecture decision. The thresholds in the
+[paired evaluation plan](EVALUATION_PLAN.md#pilot-and-decision-gates) are
+proposed until the pilot. Build the local fixtures, launcher and grader,
+then run the Cold, Notes and Ledger pilot. Freeze the scored protocol after
+the pilot and run the current ledger through it with reviewed fixture
+commands in a disposable workspace. The 2026-08 [result](RESULT.md) remains
+the original cost result.
+
+**Exit gate** — All three arms replay from the same manifest, interruption
+and source drift are observable, and blind grading works. Publish the
+baseline and use it to pick the first measured friction point. Correctness
+and execution-policy defects can proceed independently of the cost result.
+
+### Phase 1 — Close the remaining trust gaps
+
+The checkout already rejects unknown expectations and non-finite numeric
+results, supports explicit JSON and labelled numeric reads, includes Canonical
+Names in new Claim IDs, and derives computed state from qualifying evidence.
+Existing numeric Proofs keep their legacy read semantics. Existing Claim IDs
+keep resolving. Remaining release blockers for unattended use are:
+
+- Make Dossier evidence lists and grades agree with eligibility. Define how
+  later failures affect the same Proof, preserve independent corroboration,
+  and show asserted, unrun, failed, broken, stale, aged and retracted history.
+  Require currently qualifying grounds for supported and refuted transitions.
+  Keep withdrawal explicit and show when a prior declaration loses support.
+- Record assertion and artifact observation provenance separately from Claim
+  identity and content digests. Audit scope and identity conflicts against
+  existing stores before changing keys. Preserve available legacy provenance.
+  Validate that a retraction cites a failing Run of that Claim or a declared
+  contradiction involving it, while retaining explicit withdrawal.
+- Stage copied objects atomically from the bytes used to compute their digest.
+  Exercise all storage modes, including lost or changed locators, and test that
+  ingestion, retry and purge remain consistent after interruption.
+- Require nonblank writer and session identities on mutation paths and return
+  structured refusals for parser and store errors.
+- Apply the ADR execution policy to `run`, `observe` and wake checks.
+  Bind approval to the exact execution request, enforce isolation for
+  unattended execution, and preserve stderr, wall time, cwd, exit status and
+  available resource accounting in the Run record.
+
+**Acceptance cases**
+
+- Start with a passing Run, then record a failure of the same Proof. The
+  Dossier shows the regression and excludes the earlier pass as current
+  evidence for that Proof. A qualifying Run of an independent Proof can
+  still support the Claim. A later successful rerun can restore the failed
+  Proof's eligibility if its inputs still qualify.
+- Test an unrun Proof, a stale Run, a retraction and a supersession through
+  the CLI. Keep them inspectable. Check that the evidence lists, grade and
+  counts agree on what qualifies. Keep historical declarations readable when
+  their evidence later stops qualifying.
+- Upgrade a sanitized store from the previous schema. Resolve old IDs and
+  inspect their Proofs, Runs and artifacts through the public CLI. Two
+  distinct observations of the same bytes keep both provenance records.
+- Interrupt artifact ingest and purge at their database and file boundaries.
+  On reopen, incomplete writes and unavailable bytes cannot qualify as
+  evidence. Confirm that retry can finish an interrupted ingest or purge.
+- Change an approved command, working directory or input. Require a new
+  approval. Verify that inspection launches no process, including tool
+  fingerprint checks. Exercise timeout, output limits and process cleanup
+  with approved local fixtures.
+- Submit malformed commands and mutations with missing writer or session
+  identities. Check for a structured refusal and confirm that no rows were
+  written.
+
+**Exit gate** — Run the acceptance cases through supported entry points.
+Publish the migration and compatibility notes. Rerun the affected paired
+scenarios and publish the effect on answer quality and costs.
+
+### Phase 2 — Remove measured workflow costs
+
+`show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
+inspection and accurate paginated `list` already ship. The Dossier already
+has a runtime scaling regression test and avoids pairwise contradiction
+search. It still visits relevant Claims, and search scans the store.
+
+- Consume search decisions atomically and bind them to the proposed Claim
+  and session. Keep an idempotent retry path and support distinct decisions
+  in an atomic multi-Claim write.
+- Use pilot logs to decide if a guided entry command is worth adding. If
+  repeated subprocess starts dominate, measure a local long-lived JSONL
+  process against the current CLI. Commit each completed probe durably and
+  preserve the existing batch API for Claims discovered together.
+- Benchmark time and SQL work for search and Dossier separately over
+  realistic stores with Runs. Add indexed or FTS search and further
+  projections where measurements justify them. Preserve search recall,
+  staleness semantics and accurate counts. Use observed duplicates and
+  conflations to decide whether Claim merge and split need first-class
+  workflows.
+
+**Acceptance cases**
+
+- Replay a committed write after losing its response. Return its existing
+  receipt and create no duplicate provenance. Reusing the decision for a
+  different Claim or session fails. If a batch fails, it commits neither
+  Claims nor search decisions.
+- Run a fresh session through discovery, Dossier, evidence inspection and
+  one new Claim using only the public interface and its docs. Compare tool
+  calls, recording time and retries with the baseline. Verify that shorter
+  commands or fewer process starts still commit each completed probe.
+- Publish before and after search and Dossier timings on the same fixtures,
+  with realistic Runs and both small and large stores. Check candidate recall
+  against known equivalent and distinct Claims. A faster search that hides
+  relevant prior work can increase total research cost.
+
+**Exit gate** — The ledger passes the scored quality, recovery and cost gates
+against both Cold and Notes before coordinator development. If it falls
+short, fix a measured bottleneck and retest or keep the standalone ledger.
+
+### Phase 3 — Prototype coordination beside the ledger
+
+Start with one objective, explicit acceptance and stop rules, a small
+dependency graph, one worker at a time, and one attempt record per probe.
+Record `no_signal`, blockers, and actual cost. On restart, reconcile
+completed checkpoints and recover interrupted attempts. Use public ledger
+operations to preserve evidence from each completed probe.
+
+Scope the first prototype to selecting ready work, starting a fresh
+session, recovering interrupted work and enforcing a budget. Keep
+assignment separate from attempt. Add concurrency, leases and heartbeats,
+retry and cancellation policy, cost estimates and approval queues when a
+measured workflow warrants each one. Reuse the repository coordination
+designs linked from the boundary ADR.
+
+**Acceptance cases**
+
+- Give the coordinator one ready probe, one blocked probe and a budget.
+  It runs the ready probe, records `no_signal` if needed, and releases the
+  blocked probe only when its dependency is met. If the budget runs out, it
+  records the reason and leaves unfinished work visible.
+- The coordinator owns the checkpoint. It gives each attempt a stable key
+  and captures the probe result durably before acknowledging completion or
+  dispatching more work. It writes any resulting evidence through the public
+  ledger interface and records the returned IDs. A result with no Claim
+  still gets an attempt outcome.
+- Restart a fresh worker at each [recovery boundary](EVALUATION_PLAN.md#checkpoint-recovery).
+  Distinguish unfinished work from results awaiting a ledger write. Recover
+  committed evidence by key when its receipt is missing. Keep one result per
+  checkpoint even when the worker or controller retries.
+
+**Exit gate** — The prototype passes paired evaluation against the standalone
+ledger and both lightweight arms before expanding coordination scope.
+
+### Phase 4 — Synthesize and qualify a release
+
+Generate a reproducible report from a pinned run snapshot. Include the
+answer and its Claim, Proof and source references, current supporting and
+refuting evidence, contradictions, failed or stale evidence, unresolved
+gaps, deferred work and the explicit stop reason. Use the same answer
+contract as the lightweight arms for grading.
+
+**Acceptance cases**
+
+- Pin the evidence IDs, evidence assessment and source revisions used in the
+  report together with the accepted answer text and stop reason. Render the
+  same snapshot twice. Check that its evidence, links and stop reason match.
+  A later assessment of changed sources produces a new report snapshot.
+- Follow each material conclusion to a source or a Claim and its Proof or
+  Run through public inspection. A fixture with contradictory or stale
+  evidence must identify the conflict and state what remains uncertain.
+- Exercise both an objective that meets its acceptance criteria and an
+  objective that stops at its budget. The report states why each run ended
+  and which tasks remain open or deferred. Publish the release revision,
+  fixture manifest, per-arm scores and costs, and the decision against the
+  frozen gates.
+
+**Exit gate** — Run the complete candidate on fresh scored fixtures and
+publish all paired outcomes. Release only after it passes the quality,
+recovery and cost gates against the standalone ledger, Notes and Cold.
+
+## Implementation record
 
 ## Shape
 
@@ -178,14 +361,10 @@ rather than trusting the transaction.
 
 ## The measurement that decides this
 
-From `EVALUATION.md`, unchanged and still the point. Run an objective cold, with
-no store, and record the cost to reach a specific new finding. Run it again
-against a populated store. Re-entry has to beat cold start by more than the
-write-back overhead paid to build the store. Set the threshold before running
-it.
-
-Second measurement, cheaper and probably more telling: how often a cold Agent
-re-runs a Proof the store already records as yielding nothing.
+The original cold versus warm measurement is described in
+[`EXPERIMENT.md`](EXPERIMENT.md). The new [paired protocol](EVALUATION_PLAN.md)
+adds a Notes baseline, multiple fixtures, a shared answer rubric, and
+end-to-end costs that include building the handoff.
 
 ## What Stage 1 taught
 
@@ -486,7 +665,7 @@ Agents claimed, under their own key.
 **Status**: Complete. `counts` keeps its meaning and `evidence` is the new key,
 so the other repository's parser is unaffected.
 
-## Next, and not in these stages
+## Next at the time
 
 Entry cost. 0.22 s at 100 Claims, 3.41 s at 400, 13.73 s at 800. The Dossier
 scans every Claim and compares quantity Claims pairwise before it slices. The
@@ -665,7 +844,9 @@ a missing field, unparsable output, and an absent label each read inconclusive
 rather than passing; a Proof with no `read` still uses the scan; a named field
 beats the trailing number that the scan would have taken; the note records what
 was compared; the copied real store replays with no change in verdicts.
-**Status**: Not Started
+**Status**: Implemented in `15196f3`. The current suite covers structured
+reads, bounds and the legacy fallback. Replay of the copied store has not
+been verified in this roadmap review.
 
 ## Stage 19: staleness fires for a reason about this Run
 
