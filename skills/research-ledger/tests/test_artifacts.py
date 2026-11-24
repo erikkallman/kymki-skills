@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import shutil
+import signal
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from ledger.store import Ledger, LedgerError  # noqa: E402
+from ledger.validate import Invalid  # noqa: E402
 
 
 class ArtifactCase(unittest.TestCase):
@@ -32,6 +37,11 @@ class ArtifactCase(unittest.TestCase):
 
 
 class Storage(ArtifactCase):
+    def test_artifact_writes_require_attribution(self):
+        with self.assertRaisesRegex(Invalid, "nonblank agent and session"):
+            self.led.add_bytes(b"x" * 64, None, "s1")
+        self.assertEqual(self.led.count("artifacts"), 0)
+
     def test_small_bytes_are_stored_inline(self):
         digest = self.led.add_bytes(b"residual,1e-9", agent="agent-1", session="s1")
         self.assertEqual(self.led.artifact_state(digest), "inline")
@@ -101,6 +111,82 @@ class Drift(ArtifactCase):
         digest = self.led.add_file(path, agent="agent-1", session="s1")
         path.unlink()
         self.assertFalse(self.led.rehash(digest))
+
+
+class InterruptedIngest(ArtifactCase):
+    def kill_worker_at(self, script, *args):
+        setup = (
+            "import os, signal, sys\n"
+            "from pathlib import Path\n"
+            "from ledger.store import Ledger\n"
+            "ledger = Ledger.open(sys.argv[1])\n"
+            "ledger.inline_limit = 32\n"
+            "def kill():\n"
+            "    os.kill(os.getpid(), signal.SIGKILL)\n"
+        )
+        worker = subprocess.run(
+            [sys.executable, "-c", setup + script, str(self.root / "ledger.db"), *args],
+            cwd=ROOT, capture_output=True, timeout=15,
+        )
+        self.assertEqual(worker.returncode, -signal.SIGKILL, worker.stderr.decode())
+
+    def test_digest_names_the_staged_copy_when_the_source_changes(self):
+        source = self.file_of(64)
+        original_copy = shutil.copyfile
+
+        def copy_after_change(path, target):
+            source.write_bytes(b"y" * 64)
+            return original_copy(path, target)
+
+        with patch("ledger.store.shutil.copyfile", side_effect=copy_after_change):
+            digest = self.led.add_file(source, "agent-1", "s1")
+        self.assertTrue(self.led.rehash(digest))
+        self.assertEqual(self.led.read_artifact(digest), b"y" * 64)
+
+    def test_retry_after_a_crash_publishes_one_complete_object(self):
+        data = b"x" * 64
+        self.kill_worker_at(
+            "publish = ledger._publish_object\n"
+            "def publish_then_crash(digest, staged):\n"
+            "    publish(digest, staged)\n"
+            "    kill()\n"
+            "ledger._publish_object = publish_then_crash\n"
+            "ledger.add_bytes(b'x' * 64, 'agent-1', 's1')\n"
+        )
+        self.assertEqual(self.led.count("artifacts"), 0)
+        digest = self.led.add_bytes(data, "agent-1", "s2")
+        self.assertEqual(self.led.count("artifacts"), 1)
+        self.assertEqual(self.led.read_artifact(digest), data)
+        self.assertTrue(self.led.rehash(digest))
+
+    def test_ingest_refuses_a_purge_that_commits_after_staging(self):
+        source = self.file_of(64)
+        digest = self.led.add_file(source, "agent-1", "s1")
+        store = self.led._insert_artifact
+
+        def purge_first(**fields):
+            self.led.purge(digest, "bytes must stay removed", "agent-2")
+            return store(**fields)
+
+        with patch.object(self.led, "_insert_artifact", side_effect=purge_first):
+            with self.assertRaisesRegex(LedgerError, "was purged"):
+                self.led.add_file(source, "agent-1", "s2")
+        self.assertFalse(self.led.object_path(digest).exists())
+        self.assertEqual(self.led.artifact_state(digest), "purged")
+
+    def test_retry_finishes_purge_after_a_crash_leaves_the_copy_on_disk(self):
+        digest = self.led.add_file(self.file_of(64), "agent-1", "s1")
+        self.kill_worker_at(
+            "Path.unlink = lambda *args, **kwargs: kill()\n"
+            "ledger.purge(sys.argv[2], 'remove bytes', 'agent-1')\n",
+            digest,
+        )
+        self.assertTrue(self.led.object_path(digest).exists())
+        self.assertEqual(self.led.artifact_state(digest), "purged")
+        with self.assertRaises(LedgerError):
+            self.led.read_artifact(digest)
+        self.led.purge(digest, "finish interrupted purge", "agent-1")
+        self.assertFalse(self.led.object_path(digest).exists())
 
 
 class Provenance(ArtifactCase):

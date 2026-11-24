@@ -57,10 +57,13 @@ keep resolving. Remaining release blockers for unattended use are:
   existing stores before changing keys. Preserve available legacy provenance.
   New retractions now require a failing Run of that Claim, a declared
   contradiction involving it, or an explicit withdrawal.
-- Stage copied objects atomically from the bytes used to compute their digest.
-  The ledger now checks copied objects and locators before running a Proof
-  and when checking a Run's freshness. Test that ingestion, retry and purge
-  remain consistent after interruption.
+- The ledger now hashes staged copies and publishes them with an atomic
+  rename. Ingest checks for a purge inside the write transaction. The ledger
+  also checks copied objects and locators before running a Proof and when
+  checking a Run's freshness. Process-kill tests cover retry after an ingest
+  or purge stops between the file change and the database commit. A crash
+  can leave abandoned staging files or unpublished objects on disk. Cleanup
+  of these files still needs a policy.
 - The CLI now requires nonblank writer and session identities on mutation
   paths. Argument errors, invalid claim files and failures opening a database
   return structured refusals. Check the remaining direct store write paths

@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
 import sqlite3
-from contextlib import contextmanager
+import tempfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from ledger.environment import WatchTooLarge, code_in, hash_file, watch_paths
@@ -1540,23 +1542,26 @@ class Ledger(Projections):
         environment=None,
     ) -> str:
         digest = "sha256:%s" % hashlib.sha256(data).hexdigest()
-        self._refuse_if_purged(digest)
         storage = "inline" if len(data) <= self.inline_limit else "file"
-        if storage == "file":
-            self._write_object(digest, data)
-        self._insert_artifact(
-            digest=digest,
-            size_bytes=len(data),
-            media_type=media_type,
-            storage=storage,
-            locator=None,
-            data=data if storage == "inline" else None,
-            agent=agent,
-            session=session,
-            made_by_command=made_by_command,
-            made_from=made_from,
-            environment=environment,
-        )
+        with ExitStack() as stack:
+            staged = None
+            if storage == "file":
+                staged = stack.enter_context(self._stage_object())
+                staged.write_bytes(data)
+            self._insert_artifact(
+                digest=digest,
+                size_bytes=len(data),
+                media_type=media_type,
+                storage=storage,
+                locator=None,
+                data=data if storage == "inline" else None,
+                agent=agent,
+                session=session,
+                made_by_command=made_by_command,
+                made_from=made_from,
+                environment=environment,
+                staged=staged,
+            )
         return digest
 
     def add_file(
@@ -1573,42 +1578,51 @@ class Ledger(Projections):
         if not path.is_absolute():
             path = path.absolute()
         size = path.stat().st_size
-        digest = hash_file(path)
-        self._refuse_if_purged(digest)
-
-        data = None
-        locator = None
         if size <= self.inline_limit:
-            storage = "inline"
-            data = path.read_bytes()
-        elif size <= self.copy_limit:
-            storage = "file"
-            target = self.object_path(digest)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(str(path), str(target))
-        else:
-            storage = "locator"
-            locator = str(path)
+            with path.open("rb") as handle:
+                data = handle.read(self.inline_limit + 1)
+            if len(data) > self.inline_limit:
+                raise LedgerError("%s grew during ingest; retry with a stable file" % path)
+            return self.add_bytes(data, agent, session, media_type, made_by_command,
+                                  made_from, environment)
 
-        self._insert_artifact(
-            digest=digest,
-            size_bytes=size,
-            media_type=media_type,
-            storage=storage,
-            locator=locator,
-            data=data,
-            agent=agent,
-            session=session,
-            made_by_command=made_by_command,
-            made_from=made_from,
-            environment=environment,
-        )
+        with ExitStack() as stack:
+            staged = None
+            locator = None
+            if size <= self.copy_limit:
+                storage = "file"
+                staged = stack.enter_context(self._stage_object())
+                shutil.copyfile(path, staged)
+                size = staged.stat().st_size
+                if size > self.copy_limit:
+                    raise LedgerError("%s grew during ingest; retry with a stable file" % path)
+                digest = hash_file(staged)
+            else:
+                storage = "locator"
+                locator = str(path)
+                digest = hash_file(path)
+            self._insert_artifact(
+                digest=digest,
+                size_bytes=size,
+                media_type=media_type,
+                storage=storage,
+                locator=locator,
+                data=None,
+                agent=agent,
+                session=session,
+                made_by_command=made_by_command,
+                made_from=made_from,
+                environment=environment,
+                staged=staged,
+            )
         return digest
 
     def _insert_artifact(
         self, digest, size_bytes, media_type, storage, locator, data,
-        agent, session, made_by_command, made_from, environment,
+        agent, session, made_by_command, made_from, environment, staged=None,
     ) -> None:
+        if not all(isinstance(value, str) and value.strip() for value in (agent, session)):
+            raise Invalid("an artifact needs nonblank agent and session identities")
         command = None
         if made_by_command is not None:
             command = json.dumps(made_by_command)
@@ -1622,6 +1636,7 @@ class Ledger(Projections):
             ).hexdigest()
 
         with self._write() as conn:
+            self._refuse_if_purged(digest)
             conn.execute(
                 "INSERT OR IGNORE INTO artifacts"
                 "(digest, size_bytes, media_type, storage, locator, made_by_command,"
@@ -1633,16 +1648,27 @@ class Ledger(Projections):
                     sources, environment_text, environment_key, agent, session,
                 ),
             )
-            if data is not None:
+            stored = self.artifact(digest)["storage"]
+            if stored == "file" and staged is not None:
+                self._publish_object(digest, staged)
+            if stored == "inline" and data is not None:
                 conn.execute(
                     "INSERT OR IGNORE INTO artifact_bytes(digest, bytes) VALUES (?, ?)",
                     (digest, sqlite3.Binary(data)),
                 )
 
-    def _write_object(self, digest: str, data: bytes) -> None:
+    @contextmanager
+    def _stage_object(self):
+        self._objects.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="stage-", dir=self._objects) as directory:
+            yield Path(directory) / "bytes"
+
+    def _publish_object(self, digest: str, staged: Path) -> None:
+        with staged.open("r+b") as handle:
+            os.fsync(handle.fileno())
         target = self.object_path(digest)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
+        staged.replace(target)
 
     def artifact(self, digest: str):
         return self._conn.execute(
