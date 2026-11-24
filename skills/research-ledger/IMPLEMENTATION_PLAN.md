@@ -50,8 +50,8 @@ keep resolving. Remaining release blockers for unattended use are:
 - Record assertion and artifact observation provenance separately from Claim
   identity and content digests. Audit scope and identity conflicts against
   existing stores before changing keys. Preserve available legacy provenance.
-  Validate that a retraction cites a failing Run of that Claim or a declared
-  contradiction involving it, while retaining explicit withdrawal.
+  New retractions now require a failing Run of that Claim, a declared
+  contradiction involving it, or an explicit withdrawal.
 - Stage copied objects atomically from the bytes used to compute their digest.
   Exercise all storage modes, including lost or changed locators, and test that
   ingestion, retry and purge remain consistent after interruption.

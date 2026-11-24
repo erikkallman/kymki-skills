@@ -43,7 +43,8 @@ class CliCase(unittest.TestCase):
             "--falsifier", "solver B finishes case C in less wall time",
         )["hypothesis"]
 
-    def record(self, hypothesis, body="the residual falls below 1e-8 by iteration 200"):
+    def record(self, hypothesis, body="the residual falls below 1e-8 by iteration 200",
+               command=None):
         token = self.ledger("search", body)["token"]
         return self.ledger(
             "record",
@@ -55,7 +56,7 @@ class CliCase(unittest.TestCase):
             "--direction", "supports",
             "--proof-kind", "execution",
             "--proof-body", json.dumps(
-                {"command": [sys.executable, "-c", "print('ok')"],
+                {"command": command or [sys.executable, "-c", "print('ok')"],
                  "expect": {"exit_code": 0}}
             ),
             "--token", token,
@@ -298,8 +299,9 @@ class Retraction(CliCase):
 
     def test_a_retraction_can_cite_a_failing_run(self):
         hypothesis = self.hypothesis()
-        written = self.record(hypothesis)
+        written = self.record(hypothesis, command=[sys.executable, "-c", "raise SystemExit(1)"])
         run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        self.assertEqual(run["verdict"], "fail")
         answer = self.ledger(
             "retract", written["claim"],
             "--because", "failing_run",
@@ -307,6 +309,16 @@ class Retraction(CliCase):
             "--reason", "the proof this claim rested on does not pass",
         )
         self.assertEqual(answer["retraction"], 1)
+
+    def test_a_retraction_cannot_cite_a_passing_run(self):
+        written = self.record(self.hypothesis())
+        run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        refused = self.ledger(
+            "retract", written["claim"], "--because", "failing_run",
+            "--run", run["seq"], "--reason", "a purported failure", expect=3,
+        )
+        self.assertIn("must have failed", refused["error"])
+        self.assertEqual(self.ledger("show", written["claim"])["state"], "current")
 
     def test_a_retraction_citing_a_run_that_is_not_there_is_refused(self):
         hypothesis = self.hypothesis()

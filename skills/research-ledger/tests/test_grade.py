@@ -182,9 +182,29 @@ class Retraction(GradeCase):
     def test_a_retraction_can_cite_a_contradicting_claim(self):
         first = self.claim()
         second = self.claim(body="the residual stays above 1e-8 at iteration 400")
+        with self.assertRaisesRegex(LedgerError, "no declared contradiction"):
+            self.led.retract(first, "contradicting_claim", "the later run disagrees",
+                             "agent-1", "s1", other_claim_id=second)
+        self.assertFalse(self.led.is_retracted(first))
+        self.led.declare_contradiction(second, first, "the residual cannot meet both bounds",
+                                       "agent-1", "s1")
         self.led.retract(first, "contradicting_claim", "the later run disagrees", "agent-1", "s1",
                          other_claim_id=second)
         self.assertTrue(self.led.is_retracted(first))
+
+    def test_a_retraction_cannot_cite_a_run_of_another_claim(self):
+        first = self.claim()
+        second = self.claim(
+            body="the residual rises in the first iteration",
+            proof={"kind": "execution",
+                   "body": {"command": FAILING, "expect": {"exit_code": 0}}},
+        )
+        proof = self.led.proofs_of(second)[0]["id"]
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        with self.assertRaisesRegex(LedgerError, "must have failed"):
+            self.led.retract(first, "failing_run", "the other proof failed", "agent-1", "s1",
+                             run_seq=run["seq"])
+        self.assertFalse(self.led.is_retracted(first))
 
     def test_an_author_may_simply_withdraw(self):
         claim = self.claim()

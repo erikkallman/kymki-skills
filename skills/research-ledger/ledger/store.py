@@ -1173,15 +1173,27 @@ class Ledger(Projections):
         if because == "failing_run":
             if run_seq is None:
                 raise Invalid("a retraction citing a failing run needs that run")
-            if self.run_row(run_seq) is None:
+            run = self._conn.execute(
+                "SELECT runs.verdict, proofs.claim_id FROM runs "
+                "JOIN proofs ON proofs.id = runs.proof_id WHERE runs.seq = ?",
+                (run_seq,),
+            ).fetchone()
+            if run is None:
                 raise LedgerError("no run %s in this ledger" % run_seq)
+            if run["claim_id"] != claim or run["verdict"] != "fail":
+                raise LedgerError("run %s must have failed a proof of claim %s" % (run_seq, claim))
         if because == "contradicting_claim":
             if other_claim_id is None:
                 raise Invalid("a retraction citing another claim needs that claim")
-            if self._conn.execute(
-                "SELECT 1 FROM claims WHERE id = ?", (other_claim_id,)
+            if other_claim_id == claim or self._conn.execute(
+                "SELECT 1 FROM contradictions "
+                "WHERE (claim_a = ? AND claim_b = ?) OR (claim_a = ? AND claim_b = ?) "
+                "LIMIT 1",
+                (claim, other_claim_id, other_claim_id, claim),
             ).fetchone() is None:
-                raise LedgerError("no claim %s in this ledger" % other_claim_id)
+                raise LedgerError(
+                    "no declared contradiction between claims %s and %s" % (claim, other_claim_id)
+                )
 
         with self._write() as conn:
             cursor = conn.execute(
