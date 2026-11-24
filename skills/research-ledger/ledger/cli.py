@@ -353,6 +353,7 @@ def command_show(led, args):
             "phrasings": plain(led.phrasings(given)),
             "proofs": plain(led.proofs_of(given)),
             "relevances": plain(led.relevances_of(given)),
+            "assertions": plain(led.claim_assertions(given)),
         }
     if given.startswith("p_"):
         row = led.proof(given)
@@ -385,6 +386,7 @@ def command_show(led, args):
             "subject": plain(row),
             "state": led.artifact_state(given),
             "matches_hash": led.rehash(given),
+            "observations": plain(led.artifact_observations(given)),
         }
     if given.isdigit():
         row = led.run_row(int(given))

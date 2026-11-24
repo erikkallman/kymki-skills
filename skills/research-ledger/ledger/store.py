@@ -41,7 +41,7 @@ SEARCH_SPLIT = re.compile(r"[^a-z0-9.\-]+")
 def search_words(text):
     return {word for word in SEARCH_SPLIT.split(str(text).lower()) if word}
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 #: Written by the database, never by a caller. See docs/adr/0012.
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -76,6 +76,8 @@ APPEND_ONLY = (
     "leases",
     "lease_releases",
     "triage",
+    "claim_assertions",
+    "artifact_observations",
 )
 
 
@@ -348,11 +350,67 @@ CREATE INDEX merges_by_alias ON merges(alias, seq DESC);
 
 """
 
+PROVENANCE_SCHEMA = (
+    """CREATE TABLE claim_assertions (
+    seq           INTEGER PRIMARY KEY AUTOINCREMENT,
+    claim_id      TEXT NOT NULL REFERENCES claims(id),
+    proof_id      TEXT REFERENCES proofs(id),
+    hypothesis_id TEXT REFERENCES hypotheses(id),
+    direction     TEXT CHECK (direction IN ('supports','refutes','neutral')),
+    search_token  TEXT NOT NULL REFERENCES searches(token),
+    body          TEXT,
+    recorded_at   TEXT NOT NULL,
+    recorded_by   TEXT NOT NULL,
+    session_id    TEXT NOT NULL,
+    legacy        INTEGER NOT NULL CHECK (legacy IN (0, 1))
+)""",
+    "CREATE INDEX assertions_by_claim ON claim_assertions(claim_id, seq)",
+    """CREATE TABLE artifact_observations (
+    seq                INTEGER PRIMARY KEY AUTOINCREMENT,
+    artifact_digest    TEXT NOT NULL REFERENCES artifacts(digest),
+    source_path        TEXT,
+    media_type         TEXT,
+    made_by_command    TEXT,
+    made_from          TEXT,
+    environment        TEXT,
+    environment_digest TEXT,
+    recorded_at        TEXT NOT NULL,
+    recorded_by        TEXT NOT NULL,
+    session_id         TEXT NOT NULL,
+    legacy             INTEGER NOT NULL CHECK (legacy IN (0, 1))
+)""",
+    "CREATE INDEX observations_by_artifact ON artifact_observations(artifact_digest, seq)",
+)
+SCHEMA += "\n".join(statement + ";" for statement in PROVENANCE_SCHEMA)
+
+
+def _append_guards(table):
+    return tuple(
+        "CREATE TRIGGER no_%s_%s BEFORE %s ON %s "
+        "BEGIN SELECT RAISE(ABORT, '%s is append-only'); END"
+        % (verb.lower(), table, verb, table, table)
+        for verb in ("UPDATE", "DELETE")
+    )
+
 
 #: Scripts that carry an older store forward, keyed by the version they produce.
 #: A store opened at a lower version runs every pending script in order, inside
 #: one transaction, so a half-applied schema cannot survive a crash.
 MIGRATIONS = {
+    4: PROVENANCE_SCHEMA + _append_guards("claim_assertions") + _append_guards(
+        "artifact_observations"
+    ) + (
+        """INSERT INTO claim_assertions
+        (claim_id, search_token, body, recorded_at, recorded_by, session_id, legacy)
+        SELECT c.id, c.search_token, p.body, c.created_at, c.created_by, c.session_id, 1
+        FROM claims c LEFT JOIN phrasings p ON p.claim_id = c.id AND p.parent_seq = 0""",
+        """INSERT INTO artifact_observations
+        (artifact_digest, source_path, media_type, made_by_command, made_from, environment,
+         environment_digest, recorded_at, recorded_by, session_id, legacy)
+        SELECT digest, locator, media_type, made_by_command, made_from, environment,
+               environment_digest, recorded_at, recorded_by, session_id, 1
+        FROM artifacts""",
+    ),
     3: (
         "CREATE INDEX proofs_by_claim ON proofs(claim_id)",
         "CREATE INDEX runs_by_proof ON runs(proof_id, seq)",
@@ -394,14 +452,7 @@ COST_ORDER = ("cheap", "moderate", "expensive")
 def _guards() -> str:
     lines = []
     for table in APPEND_ONLY:
-        lines.append(
-            "CREATE TRIGGER no_update_%s BEFORE UPDATE ON %s "
-            "BEGIN SELECT RAISE(ABORT, '%s is append-only'); END;" % (table, table, table)
-        )
-        lines.append(
-            "CREATE TRIGGER no_delete_%s BEFORE DELETE ON %s "
-            "BEGIN SELECT RAISE(ABORT, '%s is append-only'); END;" % (table, table, table)
-        )
+        lines.extend(statement + ";" for statement in _append_guards(table))
     lines.append(
         "CREATE TRIGGER no_update_artifact_bytes BEFORE UPDATE ON artifact_bytes "
         "BEGIN SELECT RAISE(ABORT, 'artifact_bytes is write-once'); END;"
@@ -534,7 +585,10 @@ class Ledger(Projections):
             )
         connection.execute("BEGIN IMMEDIATE")
         try:
+            current = connection.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
             for version in pending:
+                if version <= current:
+                    continue
                 for statement in MIGRATIONS[version]:
                     connection.execute(statement)
                 connection.execute(
@@ -980,6 +1034,19 @@ class Ledger(Projections):
             "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
             (ready["claim"], ready["hypothesis"], ready["direction"], agent, session),
         )
+        conn.execute(
+            "INSERT INTO claim_assertions"
+            "(claim_id, proof_id, hypothesis_id, direction, search_token, body,"
+            " recorded_at, recorded_by, session_id, legacy) "
+            "VALUES (?, ?, ?, ?, ?, ?, %s, ?, ?, 0)" % STAMP,
+            (ready["claim"], ready["proof_key"], ready["hypothesis"], ready["direction"],
+             ready["token"], ready["text"], agent, session),
+        )
+
+    def claim_assertions(self, claim):
+        return list(self._conn.execute(
+            "SELECT * FROM claim_assertions WHERE claim_id = ? ORDER BY seq", (claim,)
+        ))
 
     def observe(
         self,
@@ -1600,8 +1667,12 @@ class Ledger(Projections):
                 data = handle.read(self.inline_limit + 1)
             if len(data) > self.inline_limit:
                 raise LedgerError("%s grew during ingest; retry with a stable file" % path)
-            return self.add_bytes(data, agent, session, media_type, made_by_command,
-                                  made_from, environment)
+            digest = "sha256:%s" % hashlib.sha256(data).hexdigest()
+            self._insert_artifact(
+                digest, len(data), media_type, "inline", None, data, agent, session,
+                made_by_command, made_from, environment, source_path=str(path),
+            )
+            return digest
 
         with ExitStack() as stack:
             staged = None
@@ -1631,12 +1702,13 @@ class Ledger(Projections):
                 made_from=made_from,
                 environment=environment,
                 staged=staged,
+                source_path=str(path),
             )
         return digest
 
     def _insert_artifact(
         self, digest, size_bytes, media_type, storage, locator, data,
-        agent, session, made_by_command, made_from, environment, staged=None,
+        agent, session, made_by_command, made_from, environment, staged=None, source_path=None,
     ) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (agent, session)):
             raise Invalid("an artifact needs nonblank agent and session identities")
@@ -1673,6 +1745,14 @@ class Ledger(Projections):
                     "INSERT OR IGNORE INTO artifact_bytes(digest, bytes) VALUES (?, ?)",
                     (digest, sqlite3.Binary(data)),
                 )
+            conn.execute(
+                "INSERT INTO artifact_observations"
+                "(artifact_digest, source_path, media_type, made_by_command, made_from,"
+                " environment, environment_digest, recorded_at, recorded_by, session_id, legacy) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, %s, ?, ?, 0)" % STAMP,
+                (digest, source_path, media_type, command, sources, environment_text,
+                 environment_key, agent, session),
+            )
 
     @contextmanager
     def _stage_object(self):
@@ -1691,6 +1771,11 @@ class Ledger(Projections):
         return self._conn.execute(
             "SELECT * FROM artifacts WHERE digest = ?", (digest,)
         ).fetchone()
+
+    def artifact_observations(self, digest):
+        return list(self._conn.execute(
+            "SELECT * FROM artifact_observations WHERE artifact_digest = ? ORDER BY seq", (digest,)
+        ))
 
     def artifact_state(self, digest: str) -> str:
         if self._is_purged(digest):

@@ -52,11 +52,13 @@ keep resolving. Remaining release blockers for unattended use are:
 - New supported and refuted declarations require a reason and a matching
   computed state. Withdrawal requires a reason. The Dossier flags prior
   declarations that lose their evidence and preserves their history.
-- Record assertion and artifact observation provenance separately from Claim
-  identity and content digests. Audit scope and identity conflicts against
-  existing stores before changing keys. Preserve available legacy provenance.
-  New retractions now require a failing Run of that Claim, a declared
-  contradiction involving it, or an explicit withdrawal.
+- Schema 4 keeps assertion and observation provenance separate from Claim
+  IDs and content digests. `show` exposes the appended records. Upgrading
+  keeps existing IDs and copies the original recorded provenance into
+  records marked `legacy`. The migration leaves unknown Proof, Hypothesis
+  and source path links empty. Audit scope and identity conflicts against
+  real stores before any future change to keys. New retractions require a
+  failing Run of the Claim, a declared contradiction, or explicit withdrawal.
 - The ledger now hashes staged copies and publishes them with an atomic
   rename. Ingest checks for a purge inside the write transaction. The ledger
   also checks copied objects and locators before running a Proof and when

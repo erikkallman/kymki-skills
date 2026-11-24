@@ -52,6 +52,9 @@ class Storage(ArtifactCase):
         second = self.led.add_bytes(b"same", agent="agent-2", session="s2")
         self.assertEqual(first, second)
         self.assertEqual(self.led.count("artifacts"), 1)
+        observations = self.led.artifact_observations(first)
+        self.assertEqual([(row["recorded_by"], row["session_id"]) for row in observations],
+                         [("agent-1", "s1"), ("agent-2", "s2")])
 
     def test_one_changed_byte_is_a_different_artifact(self):
         first = self.led.add_bytes(b"same", agent="agent-1", session="s1")

@@ -9,7 +9,9 @@ judged, and that changing your mind is recorded rather than overwritten.
 from __future__ import annotations
 
 import re
+import json
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -157,6 +159,44 @@ class MigrationCase(unittest.TestCase):
 
     def tearDown(self):
         self.dir.cleanup()
+
+    def test_version_three_history_survives_provenance_migration(self):
+        led = Ledger.create(self.path)
+        hid = led.add_hypothesis("solver A converges", "A exceeds its limit", "Ada", "build")
+        token = led.search("solver A converges", "Ada", "build")["token"]
+        claim = led.record(
+            "prose", "solver A converges on case B", "solver A exceeds 20 iterations",
+            ["solver A"], {"kind": "execution",
+                           "body": {"command": [sys.executable, "-c", "pass"],
+                                    "expect": {"exit_code": 0}}},
+            {"hypothesis": hid, "direction": "supports"}, "Ada", "build", token,
+        )
+        proof = led.proofs_of(claim)[0]["id"]
+        seq = led.run(proof, "Ada", "build")["seq"]
+        digest = led.add_bytes(b"old artifact", "Ada", "build", made_by_command=["collect"])
+        led.connection.execute("DROP TABLE claim_assertions")
+        led.connection.execute("DROP TABLE artifact_observations")
+        led.connection.execute("DELETE FROM schema_migrations WHERE version = 4")
+        led.connection.execute("INSERT INTO schema_migrations VALUES (3, '2026-01-01')")
+        led.close()
+
+        def show(identifier):
+            output = subprocess.check_output(
+                [sys.executable, "-m", "ledger", "--db", str(self.path), "show", str(identifier)],
+                cwd=ROOT,
+            )
+            return json.loads(output)
+
+        shown = show(claim)
+        self.assertEqual(shown["assertions"][0]["legacy"], 1)
+        self.assertEqual(shown["assertions"][0]["recorded_by"], "Ada")
+        self.assertIsNone(shown["assertions"][0]["proof_id"])
+        self.assertEqual(shown["proofs"][0]["id"], proof)
+        self.assertEqual(show(seq)["run"]["verdict"], "pass")
+        artifact = show(digest)
+        self.assertTrue(artifact["matches_hash"])
+        self.assertEqual(artifact["observations"][0]["legacy"], 1)
+        self.assertEqual(artifact["observations"][0]["made_by_command"], '["collect"]')
 
     def rewind_to_version_one(self, led):
         """Undo everything the migrations create, following the migration data.

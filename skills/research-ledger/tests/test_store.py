@@ -107,6 +107,10 @@ class Identity(LedgerCase):
         second = self.claim(agent="agent-2")
         self.assertEqual(first, second)
         self.assertEqual(self.led.count("claims"), 1)
+        assertions = self.led.claim_assertions(first)
+        self.assertEqual(len(assertions), 2)
+        self.assertEqual({row["recorded_by"] for row in assertions}, {"agent-1", "agent-2"})
+        self.assertEqual(len({row["proof_id"] for row in assertions}), 1)
 
     def test_same_sentence_keeps_one_first_phrasing(self):
         self.claim(agent="agent-1")
