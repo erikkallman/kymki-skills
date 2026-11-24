@@ -110,7 +110,7 @@ class ShapeCase(unittest.TestCase):
         claim = written["claim"]
         proof = written["proofs"][0]["id"]
 
-        seen.append(("run", self.ledger("run", proof)))
+        seen.append(("run", self.ledger("run", "--trusted-local", proof)))
         seen.append(("grade", self.ledger("grade", claim)))
         seen.append(("dossier", self.ledger("dossier", hid)))
         seen.append(("wake", self.ledger("wake")))
@@ -120,7 +120,7 @@ class ShapeCase(unittest.TestCase):
         seen.append(("show proof", self.ledger("show", proof)))
         seen.append(("show hypothesis", self.ledger("show", hid)))
         seen.append(("show run", self.ledger("show", str(
-            self.ledger("run", proof)["run"]["seq"]))))
+            self.ledger("run", "--trusted-local", proof)["run"]["seq"]))))
         seen.append(("leases", self.ledger("leases")))
 
         second = self.ledger(

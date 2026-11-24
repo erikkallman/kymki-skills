@@ -55,6 +55,8 @@ class JsonArgumentParser(argparse.ArgumentParser):
 def needs_writer(args):
     if args.command == "status":
         return args.set is not None
+    if args.command in {"run", "observe"}:
+        return bool(args.approve_local or args.trusted_local)
     return args.command not in {"init", "dossier", "list", "wake", "show", "leases", "grade", "queue"}
 
 
@@ -200,11 +202,30 @@ def command_record(led, args):
     return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
 
 
+def review_local(args, review):
+    if args.approve_local is None:
+        return review
+    if args.approve_local != review["approval"]:
+        raise LedgerError("approval does not match the current execution request")
+    args.cwd = Path(review["execution"]["cwd"])
+    args.timeout = review["execution"]["timeout_seconds"]
+    return None
+
+
 def command_observe(led, args):
+    draft = _as_claim(_record_fields(args))
+    if not args.trusted_local:
+        prepared = led._prepare(draft)
+        review = review_local(args, led.review_execution(
+            prepared["kind"], prepared["proof_body"], cwd=args.cwd, timeout=args.timeout,
+            operation="observe", draft=draft,
+        ))
+        if review is not None:
+            return review
     seen = led.observe(
         cwd=args.cwd,
         timeout=args.timeout,
-        **dict(_as_claim(_record_fields(args)), **who(args))
+        **dict(draft, **who(args))
     )
     return {"claim": seen["claim"], "proof": seen["proof"], "run": plain(seen["run"])}
 
@@ -217,6 +238,16 @@ def command_proof(led, args):
 
 
 def command_run(led, args):
+    if not args.trusted_local:
+        proof = led.proof(args.proof)
+        if proof is None:
+            raise LedgerError("no proof %s in this ledger" % args.proof)
+        review = review_local(args, led.review_execution(
+            proof["kind"], json.loads(proof["body"]), cwd=args.cwd, timeout=args.timeout,
+            operation="run", proof=proof["id"], author=proof["added_by"],
+        ))
+        if review is not None:
+            return review
     row = led.run(args.proof, cwd=args.cwd, timeout=args.timeout, **who(args))
     return {"run": plain(row)}
 
@@ -231,10 +262,10 @@ def command_dossier(led, args):
 
 
 def command_wake(led, args):
-    # `run` executes shell commands that other agents wrote into the store, so
-    # it is asked for rather than assumed.
+    if args.run_checks != bool(args.approve_local or args.trusted_local):
+        raise Invalid("execute wake checks with --run and --approve-local or --trusted-local")
     return {
-        "wake": led.wake_list(cap=args.cap, run=args.run_checks),
+        "wake": led.wake_list(cap=args.cap, run=args.run_checks, approval=args.approve_local),
         "ran_checks": args.run_checks,
     }
 
@@ -471,6 +502,13 @@ def build_parser() -> argparse.ArgumentParser:
         parser.add_argument("--horizon-days", dest="horizon_days", type=int)
         parser.add_argument("--token")
 
+    def local_execution_flags(parser):
+        choices = parser.add_mutually_exclusive_group()
+        choices.add_argument("--approve-local", metavar="APPROVAL",
+                             help="run the reviewed request with local user privileges")
+        choices.add_argument("--trusted-local", action="store_true",
+                             help="run commands from a locally trusted caller")
+
     record = sub.add_parser("record")
     claim_arguments(record)
     record.set_defaults(run=command_record)
@@ -479,6 +517,7 @@ def build_parser() -> argparse.ArgumentParser:
     claim_arguments(observe)
     observe.add_argument("--timeout", type=int)
     observe.add_argument("--cwd", type=Path)
+    local_execution_flags(observe)
     observe.set_defaults(run=command_observe)
 
     proof = sub.add_parser("proof")
@@ -493,6 +532,7 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser.add_argument("proof")
     run_parser.add_argument("--timeout", type=int)
     run_parser.add_argument("--cwd", type=Path)
+    local_execution_flags(run_parser)
     run_parser.set_defaults(run=command_run)
 
     attest = sub.add_parser("attest")
@@ -514,6 +554,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.set_defaults(run=command_list)
 
     wake = sub.add_parser("wake")
+    local_execution_flags(wake)
     # dest is not `run`: the dispatcher keeps each command's function there.
     wake.add_argument("--run", dest="run_checks", action="store_true",
                       help="execute each wake check; without it they are only shown")

@@ -66,16 +66,17 @@ keep resolving. Remaining release blockers for unattended use are:
   or purge stops between the file change and the database commit. A crash
   can leave abandoned staging files or unpublished objects on disk. Cleanup
   of these files still needs a policy.
-- The CLI now requires nonblank writer and session identities on mutation
-  paths. Argument errors, invalid claim files and failures opening a database
-  return structured refusals. Check the remaining direct store write paths
-  for consistent identity validation.
-- Apply the ADR execution policy to `run`, `observe` and wake checks.
-  Bind approval to the exact execution request, enforce isolation for
-  unattended execution, and preserve stderr, wall time, cwd, exit status and
-  available resource accounting in the Run record. Inspection no longer
-  invokes version commands. Older Runs with recorded tools need a rerun to
-  pin their tool files.
+- The CLI and direct store writes now validate writer and session identities.
+  Store methods whose records have no session field validate the writer.
+  Argument errors, invalid claim files and failures opening a database
+  return structured refusals.
+- The CLI previews `run`, `observe` and wake checks by default. Local approval
+  matches the reviewed command, working directory, inputs and file hashes.
+  `--trusted-local` keeps existing local scripts usable with explicit opt-in.
+  Inspection launches no version commands. Older Runs with recorded tools
+  need a rerun to pin their tool files. An isolated runner is still required
+  for unattended execution. Capture stderr, wall time, cwd, exit status and
+  available resource accounting in the Run record.
 
 **Acceptance cases**
 

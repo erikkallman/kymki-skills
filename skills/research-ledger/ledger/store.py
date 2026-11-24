@@ -27,7 +27,7 @@ from pathlib import Path
 from ledger.environment import WatchTooLarge, code_in, hash_file, tool_files, watch_paths
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger.project import Projections, readable
-from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
+from ledger.runner import DEFAULT_TIMEOUT, execute, execution_review, verdict_for
 from ledger.validate import Invalid, check_claim, check_proof, check_relevance, fold
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
@@ -52,6 +52,14 @@ STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
 SHIFTED = "strftime('%Y-%m-%dT%H:%M:%fZ','now',?)"
 
 ID_LENGTH = 16
+_NO_SESSION_FIELD = object()
+
+
+def _check_writer(agent, session=_NO_SESSION_FIELD):
+    if not isinstance(agent, str) or not agent.strip():
+        raise Invalid("a write needs a nonblank agent identity")
+    if session is not _NO_SESSION_FIELD and (not isinstance(session, str) or not session.strip()):
+        raise Invalid("a write needs a nonblank session identity")
 
 FORMS = ("prose", "quantity", "relation")
 
@@ -624,7 +632,8 @@ class Ledger(Projections):
     # -- transactions ------------------------------------------------------
 
     @contextmanager
-    def _write(self):
+    def _write(self, agent, session=_NO_SESSION_FIELD):
+        _check_writer(agent, session)
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             yield self._conn
@@ -642,12 +651,11 @@ class Ledger(Projections):
     # -- hypotheses --------------------------------------------------------
 
     def add_hypothesis(self, statement: str, falsifier: str, agent: str, session: str) -> str:
-        for field, value in (("statement", statement), ("falsifier", falsifier),
-                             ("agent", agent), ("session", session)):
+        for field, value in (("statement", statement), ("falsifier", falsifier)):
             if not isinstance(value, str) or not value.strip():
                 raise Invalid("a hypothesis needs a nonblank %s" % field)
         identifier = hypothesis_id(statement)
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO hypotheses"
                 "(id, statement, falsifier, created_at, created_by, session_id) "
@@ -680,7 +688,7 @@ class Ledger(Projections):
                 "a deferred hypothesis needs a wake condition and a cheap way to test it; "
                 "deferral without one is abandonment with better manners"
             )
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             parent = self.status(hypothesis)
             if parent is None or parent["seq"] != parent_seq:
                 raise Conflict(
@@ -733,7 +741,7 @@ class Ledger(Projections):
                 "a triage needs the reason behind it; a rank with no reason "
                 "cannot be argued with later"
             )
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             known = conn.execute(
                 "SELECT 1 FROM hypotheses WHERE id = ?", (hypothesis,)
             ).fetchone()
@@ -875,7 +883,7 @@ class Ledger(Projections):
         candidates = candidates[:limit]
 
         token = "t_%s" % secrets.token_hex(8)
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             conn.execute(
                 "INSERT INTO searches(token, query, candidates, made_at, made_by, session_id) "
                 "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
@@ -932,7 +940,7 @@ class Ledger(Projections):
         refused leaves nothing behind.
         """
         prepared = [self._prepare(claim) for claim in claims]
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             for ready in prepared:
                 self._insert(conn, ready, agent, session)
         return [ready["claim"] for ready in prepared]
@@ -1114,7 +1122,7 @@ class Ledger(Projections):
         session: str,
         reason: str,
     ) -> int:
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO phrasings"
                 "(claim_id, parent_seq, body, reason, written_at, written_by, session_id) "
@@ -1141,7 +1149,7 @@ class Ledger(Projections):
                 "SELECT 1 FROM %s WHERE id = ?" % table, (identifier,)
             ).fetchone() is None:
                 raise LedgerError("no %s %r in this ledger" % (table[:-1], identifier))
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO relevances"
                 "(claim_id, hypothesis_id, direction, asserted_at, asserted_by, session_id) "
@@ -1153,7 +1161,7 @@ class Ledger(Projections):
 
     def take_lease(self, resource: str, holder: str, session: str, seconds: int) -> int:
         modifier = "%+d seconds" % seconds
-        with self._write() as conn:
+        with self._write(holder, session) as conn:
             tip = conn.execute(
                 "SELECT l.seq, l.holder, l.expires_at, r.lease_seq AS released "
                 "FROM leases l LEFT JOIN lease_releases r ON r.lease_seq = l.seq "
@@ -1179,7 +1187,7 @@ class Ledger(Projections):
             return cursor.lastrowid
 
     def release_lease(self, lease_seq: int, agent: str) -> None:
-        with self._write() as conn:
+        with self._write(agent) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO lease_releases(lease_seq, released_at, released_by) "
                 "VALUES (?, %s, ?)" % STAMP,
@@ -1222,7 +1230,7 @@ class Ledger(Projections):
         if self._conn.execute("SELECT 1 FROM claims WHERE id = ?", (claim,)).fetchone() is None:
             raise LedgerError("no claim %s in this ledger" % claim)
         identifier = proof_id(claim, kind, body)
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO proofs"
                 "(id, claim_id, kind, body, horizon_days, added_at, added_by, session_id) "
@@ -1270,7 +1278,7 @@ class Ledger(Projections):
                     "no declared contradiction between claims %s and %s" % (claim, other_claim_id)
                 )
 
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO retractions"
                 "(claim_id, because, run_seq, other_claim_id, reason,"
@@ -1289,7 +1297,7 @@ class Ledger(Projections):
                 "SELECT 1 FROM claims WHERE id = ?", (identifier,)
             ).fetchone() is None:
                 raise LedgerError("no claim %r in this ledger" % identifier)
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO contradictions"
                 "(claim_a, claim_b, reason, declared_at, declared_by, session_id) "
@@ -1303,7 +1311,7 @@ class Ledger(Projections):
         """Record whether a later reader could act on this Claim."""
         if not usable and not (note and note.strip()):
             raise Invalid("say what you could not act on, or the report teaches nobody")
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO readbacks(claim_id, usable, note, read_at, read_by, session_id) "
                 "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
@@ -1319,7 +1327,7 @@ class Ledger(Projections):
             raise LedgerError(
                 "%s already resolves to %s; merging back would close a loop" % (survivor, alias)
             )
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT OR IGNORE INTO merges"
                 "(alias, survivor, reason, merged_at, merged_by, session_id) "
@@ -1335,7 +1343,7 @@ class Ledger(Projections):
             "SELECT 1 FROM merges WHERE seq = ?", (merge_seq,)
         ).fetchone() is None:
             raise LedgerError("no merge %s in this ledger" % merge_seq)
-        with self._write() as conn:
+        with self._write(agent) as conn:
             conn.execute(
                 "INSERT OR IGNORE INTO merge_retractions"
                 "(merge_seq, reason, retracted_at, retracted_by) VALUES (?, ?, %s, ?)" % STAMP,
@@ -1374,6 +1382,21 @@ class Ledger(Projections):
             cache=self._env_cache, recorded_tools=recorded_tools,
         )
 
+    def review_execution(self, kind, body, cwd=None, timeout=None, **scope):
+        if kind != "execution":
+            raise Invalid("only an execution proof can run")
+        try:
+            watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
+        except WatchTooLarge as error:
+            raise Invalid(str(error)) from error
+        return execution_review(
+            body["command"], cwd or self._path.parent,
+            timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT,
+            database=str(self._path.resolve()), proof_body=body, watch=watched,
+            tool_files=tool_files(body.get("tools", ()), cwd=Path.cwd()),
+            **scope,
+        )
+
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
             require_lease: bool = True):
         """Execute an execution Proof and record what happened.
@@ -1385,6 +1408,7 @@ class Ledger(Projections):
         The fingerprint describes where the ledger lives, not where the command
         ran, so a later staleness check can recompute it without storing a path.
         """
+        _check_writer(agent, session)
         row = self.proof(proof_id)
         if row is None:
             raise LedgerError("no proof %s in this ledger" % proof_id)
@@ -1447,7 +1471,7 @@ class Ledger(Projections):
                     environment=record,
                 )
 
-            with self._write() as conn:
+            with self._write(agent, session) as conn:
                 cursor = conn.execute(
                     "INSERT INTO runs"
                     "(proof_id, how, verdict, exit_code, output_digest, inputs,"
@@ -1487,7 +1511,7 @@ class Ledger(Projections):
         if not note or not note.strip():
             raise Invalid("an attested run needs the reason the Agent judged it so")
 
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO runs"
                 "(proof_id, how, verdict, note, observed_at, ran_at, ran_by, session_id) "
@@ -1498,7 +1522,7 @@ class Ledger(Projections):
 
     def supersede(self, new_claim: str, old_claim: str, agent: str, session: str,
                   reason: str) -> int:
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT OR IGNORE INTO supersessions"
                 "(old_claim_id, new_claim_id, reason, declared_at, declared_by, session_id) "
@@ -1710,8 +1734,6 @@ class Ledger(Projections):
         self, digest, size_bytes, media_type, storage, locator, data,
         agent, session, made_by_command, made_from, environment, staged=None, source_path=None,
     ) -> None:
-        if not all(isinstance(value, str) and value.strip() for value in (agent, session)):
-            raise Invalid("an artifact needs nonblank agent and session identities")
         command = None
         if made_by_command is not None:
             command = json.dumps(made_by_command)
@@ -1724,7 +1746,7 @@ class Ledger(Projections):
                 environment_text.encode("utf-8")
             ).hexdigest()
 
-        with self._write() as conn:
+        with self._write(agent, session) as conn:
             self._refuse_if_purged(digest)
             conn.execute(
                 "INSERT OR IGNORE INTO artifacts"
@@ -1838,7 +1860,7 @@ class Ledger(Projections):
         """Drop an Artifact's bytes and keep everything else. See docs/adr/0013."""
         if self.artifact(digest) is None:
             raise LedgerError("no artifact %s in this ledger" % digest)
-        with self._write() as conn:
+        with self._write(agent) as conn:
             conn.execute("DELETE FROM artifact_bytes WHERE digest = ?", (digest,))
             conn.execute(
                 "INSERT INTO purges(digest, reason, purged_at, purged_by) "

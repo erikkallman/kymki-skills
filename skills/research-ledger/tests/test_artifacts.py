@@ -38,7 +38,7 @@ class ArtifactCase(unittest.TestCase):
 
 class Storage(ArtifactCase):
     def test_artifact_writes_require_attribution(self):
-        with self.assertRaisesRegex(Invalid, "nonblank agent and session"):
+        with self.assertRaisesRegex(Invalid, "nonblank agent"):
             self.led.add_bytes(b"x" * 64, None, "s1")
         self.assertEqual(self.led.count("artifacts"), 0)
 

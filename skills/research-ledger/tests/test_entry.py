@@ -19,6 +19,7 @@ written by somebody else.
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -85,7 +86,7 @@ class Listing(EntryCase):
             "--proof-kind", "execution", "--proof-body",
             json.dumps({"command": [sys.executable, "-c", "pass"], "expect": {"exit_code": 0}}),
         )
-        self.cli("run", written["proofs"][0]["id"])
+        self.cli("run", "--trusted-local", written["proofs"][0]["id"])
         self.cli("status", hid, "--set", "refuted", "--parent", seq,
                  "--reason", "the search found a counterexample")
 
@@ -250,14 +251,35 @@ class WakeExecution(EntryCase):
         stamp = self.root / "it-ran"
         self.defer("touch %s" % stamp)
 
-        woken = self.cli("wake", "--run")
+        woken = self.cli("wake", "--run", "--trusted-local")
         self.assertTrue(woken["ran_checks"])
         self.assertTrue(stamp.exists())
         self.assertEqual(len(woken["wake"]), 1)
 
     def test_wake_run_hides_the_ones_still_asleep(self):
         self.defer("test -f /nowhere")
-        self.assertEqual(self.cli("wake", "--run")["wake"], [])
+        self.assertEqual(self.cli("wake", "--run", "--trusted-local")["wake"], [])
+
+    def test_wake_approval_runs_only_the_reviewed_check(self):
+        first = self.root / "first"
+        second = self.root / "second"
+        def command(marker):
+            return "%s -c %s" % (
+                shlex.quote(sys.executable),
+                shlex.quote("from pathlib import Path; Path(%r).touch()" % str(marker)),
+            )
+        self.defer(command(first))
+        self.cli("status", self.hypothesis("a second condition"), "--set", "deferred",
+                 "--reason", "waiting", "--wake-when", "second marker",
+                 "--wake-check", command(second))
+        entries = self.cli("wake")["wake"]
+        self.assertFalse(first.exists() or second.exists())
+        self.cli("wake", "--run", expect=2)
+        self.cli("wake", "--run", "--approve-local", "unmatched", expect=3)
+        self.assertFalse(first.exists() or second.exists())
+        self.cli("wake", "--run", "--approve-local", entries[0]["approval"])
+        self.assertTrue(first.exists())
+        self.assertFalse(second.exists())
 
 
 class UnrunProofs(EntryCase):
@@ -283,7 +305,7 @@ class UnrunProofs(EntryCase):
         self.assertEqual(before["grade"]["kinds"], 0)
         self.assertEqual(len(before["unrun_proofs"]), 1)
 
-        self.cli("run", before["unrun_proofs"][0])
+        self.cli("run", "--trusted-local", before["unrun_proofs"][0])
 
         after = self.cli("grade", claim)
         self.assertEqual(after["grade"]["strongest"], "execution")

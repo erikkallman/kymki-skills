@@ -6,18 +6,31 @@ See docs/adr/0007.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 import shlex
 import subprocess
+from pathlib import Path
 
+from ledger.environment import tool_files
 from ledger.validate import EXPECTATIONS
 
 #: A number as a command prints one, including scientific notation.
 NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
 DEFAULT_TIMEOUT = 600
+
+
+def execution_review(command, cwd, timeout, **scope):
+    """Describe the exact local execution a caller can approve."""
+    argv = shlex.split(command) if isinstance(command, str) else [str(part) for part in command]
+    directory = Path(cwd).resolve()
+    request = dict(scope, command=argv, cwd=str(directory), timeout_seconds=timeout,
+                   command_files=tool_files([argv], cwd=directory))
+    payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
 
 
 def execute(command, cwd=None, timeout: int = DEFAULT_TIMEOUT) -> dict:

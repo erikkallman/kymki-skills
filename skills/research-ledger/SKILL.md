@@ -42,15 +42,10 @@ Then check what is waiting:
 
 ```bash
 python3 -m ledger --db research.db wake
-python3 -m ledger --db research.db wake --run
 ```
 
-The first shows each deferred hypothesis with the command that would wake it
-and who wrote that command. The second runs them and returns only the woken.
-
-Running is asked for and never assumed. A wake check is a shell command held as
-data, and this store is built for several agents writing to one file, so the
-command you would run is a string somebody else wrote. Look before you run it.
+This shows each wake check, its author and its approval digest. Follow
+[local execution review](#review-local-execution) before running a wake check.
 
 ## Order the questions before you check any of them
 
@@ -131,17 +126,17 @@ counts them. Two claims saying one thing are a mess nothing can count.
 A claim used to cost two processes when you proved it, `record` then `run`, and
 python starting up is most of that cost. Both of these cut it.
 
-**One command for a proved claim.** `observe` writes the claim and runs its
-proof in one call. Same fields as `record`, and the store still decides the
-verdict:
+**One commit path for a proved claim.** Inspect an `observe` request with the
+same fields as `record`:
 
 ```bash
 python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
   observe --from claim.json
 ```
 
-The claim is checked before anything executes, so a claim the store would
-refuse never runs your command.
+After [local execution review](#review-local-execution), add
+`--approve-local APPROVAL` to record the claim and run its proof. The store
+checks the claim before it launches the command.
 
 **One commit for a batch.** Hand `record --from` a JSON list and every claim is
 written in one transaction. Every claim is checked before any is written, so a
@@ -160,8 +155,8 @@ python3 -m ledger --db research.db show c_1a2b3c
 One command for every kind, and the id says which: `c_` a claim, `p_` a proof,
 `h_` a hypothesis, `sha256:` an artifact, and a bare number a run.
 
-Read a proof before you run it. The command inside is a string somebody else
-wrote, so running it is your decision, the same as a wake check.
+Use [local execution review](#review-local-execution) before running a stored
+proof.
 
 Ask a run whether it still holds, and it answers fresh, stale or aged, with the
 reason. Ask an artifact whether it still matches the hash that names it.
@@ -223,11 +218,24 @@ follow.
 | `citation` | source, quote, date read, and a horizon in days | you attest |
 | `measurement` | a procedure and when it was observed | you attest |
 
-Never state the verdict of an execution proof. Run it:
+## Review local execution
+
+The store decides execution verdicts. Start with a preview:
 
 ```bash
 python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" run p_9f8e7d
 ```
+
+Review the command, author, working directory, inputs, and tool commands.
+For explicitly authorized local execution, repeat the request with
+`--approve-local APPROVAL` using the returned digest. For a wake check, use
+`wake --run --approve-local APPROVAL` with that check's digest. Review the
+request again if a changed digest causes a refusal.
+
+Both approval flags and the `--trusted-local` compatibility flag run commands
+with local user permissions. A digest identifies a request. Get authorization
+from the caller or execution policy before using it. Leave unattended
+execution to an isolated runner.
 
 The store records the exit code, the output, the input hashes, and a fingerprint
 of the machine. A run that could not start is an error, not a failure.
@@ -360,9 +368,9 @@ to know which command you ran in order to read the answer.
 | `queue` | `next` list, `unjudged` list, `ranked_total`, `unjudged_total` |
 | `search` | `token`, `candidates` list |
 | `record` | `claim` id and `proofs` list, or `claims` list when you hand it a list |
-| `observe` | `claim` id, `proof` id, `run` row |
+| `observe` | `execution` preview and `approval`, or `claim` id, `proof` id, `run` row after approval |
 | `proof` | `proof` id |
-| `run` | `run` row |
+| `run` | `execution` preview and `approval`, or `run` row after approval |
 | `attest` | `run` row |
 | `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
 | `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |

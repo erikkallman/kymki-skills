@@ -181,6 +181,13 @@ class Staleness(RunCase):
         run = self.led.run(proof, agent="agent-1", session="s1")
         self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
 
+    def test_a_run_without_a_session_refuses_to_launch_even_without_a_lease(self):
+        proof = self.record(self.execution([sys.executable, "-c", "pass"]))
+        with patch("ledger.store.execute", side_effect=AssertionError("ran a command")):
+            with self.assertRaisesRegex(Invalid, "nonblank session"):
+                self.led.run(proof, "agent-1", " ", require_lease=False)
+        self.assertEqual(self.led.runs(proof), [])
+
     def test_an_executed_run_goes_stale_when_the_environment_moves(self):
         proof = self.record(self.execution([sys.executable, "-c", "print('ok')"]))
         run = self.led.run(proof, agent="agent-1", session="s1")

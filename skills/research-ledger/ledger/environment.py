@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import platform
 import shlex
 import shutil
@@ -164,13 +165,15 @@ def code_in(command, cwd=None) -> dict:
 def tool_files(tools, cwd) -> dict:
     """Pin tool executables and file arguments without invoking them."""
     found = {}
+    search_path = os.pathsep.join(str(Path(cwd) / part) for part in os.get_exec_path())
     for tool in tools:
         command = [tool] if isinstance(tool, str) else list(tool)
         if not command:
             continue
-        executable = shutil.which(command[0])
-        if executable:
-            command[0] = str(Path(executable).absolute())
+        if not os.path.dirname(command[0]):
+            executable = shutil.which(command[0], path=search_path)
+            if executable:
+                command[0] = executable
         found.update(code_in(command, cwd=cwd))
     return found
 

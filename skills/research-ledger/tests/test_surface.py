@@ -176,7 +176,7 @@ class Show(SurfaceCase):
 
     def test_it_reads_a_run_and_says_whether_it_still_holds(self):
         _, proof = self.claim()
-        seq = self.cli("run", proof)["run"]["seq"]
+        seq = self.cli("run", "--trusted-local", proof)["run"]["seq"]
         shown = self.cli("show", str(seq))
         self.assertEqual(shown["kind"], "run")
         self.assertEqual(shown["state"], "fresh")

@@ -73,14 +73,14 @@ class Walkthrough(CliCase):
     def test_a_claim_can_be_written_and_proved(self):
         hypothesis = self.hypothesis()
         written = self.record(hypothesis)
-        run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        run = self.ledger("run", "--trusted-local", written["proofs"][0]["id"])["run"]
         self.assertEqual(run["verdict"], "pass")
         self.assertEqual(run["how"], "executed")
 
     def test_the_dossier_reports_the_claim(self):
         hypothesis = self.hypothesis()
         written = self.record(hypothesis)
-        self.ledger("run", written["proofs"][0]["id"])
+        self.ledger("run", "--trusted-local", written["proofs"][0]["id"])
         view = self.ledger("dossier", hypothesis, "--cap", "5")
         self.assertEqual(len(view["supporting"]), 1)
         self.assertEqual(view["supporting"][0]["grade"]["strongest"], "execution")
@@ -157,7 +157,10 @@ class ObserveThroughTheCli(CliCase):
         }
         path = Path(self.dir.name) / "claim.json"
         path.write_text(json.dumps(claim))
-        answer = self.ledger("observe", "--from", str(path))
+        preview = self.ledger("observe", "--from", str(path))
+        self.assertEqual(preview["execution"]["draft"]["body"], claim["body"])
+        self.assertEqual(self.ledger("dossier", hypothesis)["counts"]["supports"], 0)
+        answer = self.ledger("observe", "--approve-local", preview["approval"], "--from", str(path))
         self.assertEqual(answer["run"]["verdict"], "pass")
         self.assertTrue(answer["claim"].startswith("c_"))
 
@@ -177,7 +180,7 @@ class ObserveThroughTheCli(CliCase):
         }
         path = Path(self.dir.name) / "claim.json"
         path.write_text(json.dumps(claim))
-        answer = self.ledger("observe", "--from", str(path), expect=2)
+        answer = self.ledger("observe", "--trusted-local", "--from", str(path), expect=2)
         self.assertIn("falsifier", answer["error"])
 
 
@@ -283,6 +286,26 @@ class Refusals(CliCase):
         self.assertIn("no ledger", json.loads(finished.stdout.decode())["error"])
 
 
+class ExecutionReview(CliCase):
+    def test_preview_does_not_run_and_approval_binds_cwd_and_command_file(self):
+        project = Path(self.dir.name)
+        marker = project / "executed"
+        script = project / "proof.py"
+        script.write_text("from pathlib import Path\nPath(%r).touch()\n" % str(marker))
+        record = self.record(self.hypothesis(), command=[sys.executable, str(script)])
+        proof = record["proofs"][0]["id"]
+        approval = self.ledger("run", proof)["approval"]
+        self.assertFalse(marker.exists())
+        self.ledger("run", proof, "--cwd", ROOT, "--approve-local", approval, expect=3)
+        script.write_text(script.read_text() + "\n# changed\n")
+        self.ledger("run", proof, "--approve-local", approval, expect=3)
+        self.assertFalse(marker.exists())
+        current = self.ledger("run", proof)["approval"]
+        result = self.ledger("run", proof, "--approve-local", current)
+        self.assertEqual(result["run"]["verdict"], "pass")
+        self.assertTrue(marker.exists())
+
+
 class Retraction(CliCase):
     """--run on retract once collided with the subcommand dispatch key, so every
     retraction died binding a function object into the run_seq column."""
@@ -300,7 +323,7 @@ class Retraction(CliCase):
     def test_a_retraction_can_cite_a_failing_run(self):
         hypothesis = self.hypothesis()
         written = self.record(hypothesis, command=[sys.executable, "-c", "raise SystemExit(1)"])
-        run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        run = self.ledger("run", "--trusted-local", written["proofs"][0]["id"])["run"]
         self.assertEqual(run["verdict"], "fail")
         answer = self.ledger(
             "retract", written["claim"],
@@ -312,7 +335,7 @@ class Retraction(CliCase):
 
     def test_a_retraction_cannot_cite_a_passing_run(self):
         written = self.record(self.hypothesis())
-        run = self.ledger("run", written["proofs"][0]["id"])["run"]
+        run = self.ledger("run", "--trusted-local", written["proofs"][0]["id"])["run"]
         refused = self.ledger(
             "retract", written["claim"], "--because", "failing_run",
             "--run", run["seq"], "--reason", "a purported failure", expect=3,

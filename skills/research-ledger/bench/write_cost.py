@@ -81,7 +81,7 @@ def old_way(db, hypothesis, token, count, work):
         path = work / "one.json"
         path.write_text(json.dumps(claim(index, hypothesis, token, "old")))
         written = ledger(db, "record", "--from", str(path))
-        ledger(db, "run", written["proofs"][0]["id"])
+        ledger(db, "run", "--trusted-local", written["proofs"][0]["id"])
     return (time.perf_counter() - start) / count * 1000
 
 
@@ -90,7 +90,7 @@ def observed(db, hypothesis, token, count, work):
     for index in range(count):
         path = work / "one.json"
         path.write_text(json.dumps(claim(index, hypothesis, token, "observed")))
-        ledger(db, "observe", "--from", str(path))
+        ledger(db, "observe", "--trusted-local", "--from", str(path))
     return (time.perf_counter() - start) / count * 1000
 
 

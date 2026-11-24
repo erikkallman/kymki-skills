@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 
-from ledger.runner import execute
+from ledger.runner import execute, execution_review
 
 
 def readable(form, restatement, phrasing):
@@ -458,7 +458,7 @@ class Projections:
             "offset": offset,
         }
 
-    def wake_list(self, cap: int = 5, run: bool = False):
+    def wake_list(self, cap: int = 5, run: bool = False, approval: str = None):
         """Deferred Hypotheses and their Wake Checks.
 
         A Wake Check is a shell command held as data. Running one is running a
@@ -468,6 +468,7 @@ class Projections:
         run and only the woken are returned.
         """
         awake = []
+        matched = False
         for row in self._conn.execute(
             "SELECT s.* FROM hypothesis_status s WHERE s.status = 'deferred' "
             "AND s.seq = (SELECT MAX(seq) FROM hypothesis_status "
@@ -480,12 +481,22 @@ class Projections:
                 "wake_check": row["wake_check"],
                 "deferred_by": row["declared_by"],
             }
+            review = execution_review(
+                row["wake_check"], self._path.parent, WAKE_TIMEOUT,
+                database=str(self._path.resolve()), hypothesis=row["hypothesis_id"],
+                status_seq=row["seq"], author=row["declared_by"],
+            )
             if not run:
-                awake.append(entry)
+                awake.append(dict(entry, **review))
                 continue
+            if approval is not None and approval != review["approval"]:
+                continue
+            matched = True
             result = execute(row["wake_check"], cwd=self._path.parent, timeout=WAKE_TIMEOUT)
             if result["exit_code"] == 0:
                 awake.append(entry)
-            if len(awake) == cap:
+            if approval is not None or len(awake) == cap:
                 break
+        if run and approval is not None and not matched:
+            raise LookupError("wake approval does not match any current wake check")
         return awake
