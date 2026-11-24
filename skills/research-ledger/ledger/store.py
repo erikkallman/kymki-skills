@@ -24,7 +24,7 @@ import tempfile
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
-from ledger.environment import WatchTooLarge, code_in, hash_file, watch_paths
+from ledger.environment import WatchTooLarge, code_in, hash_file, tool_files, watch_paths
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, execute, verdict_for
@@ -619,20 +619,26 @@ class Ledger(Projections):
         wake_when: str = None,
         wake_check: str = None,
     ) -> int:
+        if status in ("supported", "refuted", "withdrawn") and not (reason or "").strip():
+            raise Invalid("a %s declaration needs a reason" % status)
         if status == "deferred" and not (wake_when and wake_check):
             raise Invalid(
                 "a deferred hypothesis needs a wake condition and a cheap way to test it; "
                 "deferral without one is abandonment with better manners"
             )
         with self._write() as conn:
-            parent = conn.execute(
-                "SELECT seq FROM hypothesis_status WHERE seq = ? AND hypothesis_id = ?",
-                (parent_seq, hypothesis),
-            ).fetchone()
-            if parent is None:
+            parent = self.status(hypothesis)
+            if parent is None or parent["seq"] != parent_seq:
                 raise Conflict(
-                    "status %r does not belong to hypothesis %s" % (parent_seq, hypothesis)
+                    "status %r is not current for hypothesis %s" % (parent_seq, hypothesis)
                 )
+            if status in ("supported", "refuted"):
+                computed = self.dossier(hypothesis, cap=0)["computed_state"]
+                if computed != status:
+                    raise Conflict(
+                        "hypothesis %s cannot be declared %s: qualifying evidence reads %s"
+                        % (hypothesis, status, computed)
+                    )
             cursor = conn.execute(
                 "INSERT INTO hypothesis_status"
                 "(hypothesis_id, parent_seq, status, reason, wake_when, wake_check,"
@@ -1293,11 +1299,12 @@ class Ledger(Projections):
     def run_row(self, seq: int):
         return self._conn.execute("SELECT * FROM runs WHERE seq = ?", (seq,)).fetchone()
 
-    def fingerprint(self, inputs=(), tools=(), cwd=None, code=None, watch=None):
+    def fingerprint(self, inputs=(), tools=(), cwd=None, code=None, watch=None,
+                    recorded_tools=None):
         """Overridable so a test can move the environment without moving a machine."""
         return environment_fingerprint(
             inputs=inputs, tools=tools, cwd=cwd, code=code, watch=watch,
-            cache=self._env_cache,
+            cache=self._env_cache, recorded_tools=recorded_tools,
         )
 
     def run(self, proof_id: str, agent: str, session: str, cwd=None, timeout: int = None,
@@ -1335,6 +1342,8 @@ class Ledger(Projections):
                 too_large = str(error)
             else:
                 too_large = None
+            tool_cwd = str(Path.cwd())
+            pinned_tools = tool_files(body.get("tools", ()), cwd=tool_cwd)
             record, digest = self.fingerprint(
                 inputs=inputs,
                 tools=body.get("tools", ()),
@@ -1342,6 +1351,9 @@ class Ledger(Projections):
                 code=code_in(body["command"], cwd=work_dir),
                 watch=watched,
             )
+            if body.get("tools"):
+                record["tool_cwd"] = tool_cwd
+                record["tool_files"] = pinned_tools
             unusable = [problem for name in inputs if (problem := self._artifact_problem(name))]
             result = None
             if too_large is not None:
@@ -1476,7 +1488,13 @@ class Ledger(Projections):
 
             # The code the Proof ran, checked before the general fingerprint so
             # the reason names the file rather than saying the environment moved.
-            was = json.loads(run["environment"] or "{}").get("code", {})
+            captured = json.loads(run["environment"] or "{}")
+            if body.get("tools"):
+                if "tool_files" not in captured:
+                    return answer("stale", "the run did not pin its tool files")
+                if tool_files(body["tools"], cwd=captured["tool_cwd"]) != captured["tool_files"]:
+                    return answer("stale", "the tool files moved since this run")
+            was = captured.get("code", {})
             now = {}
             for path, seen in was.items():
                 if not Path(path).is_file():
@@ -1486,7 +1504,7 @@ class Ledger(Projections):
                     return answer("stale", "%s changed since this run" % path)
 
             # The watched paths, checked like the code and for the same reason.
-            watched = json.loads(run["environment"] or "{}").get("watch", {})
+            watched = captured.get("watch", {})
             fresh_watch = {}
             for path, seen in watched.items():
                 try:
@@ -1498,8 +1516,7 @@ class Ledger(Projections):
 
             _, current = self.fingerprint(
                 inputs=json.loads(run["inputs"] or "[]"),
-                tools=body.get("tools", ()),
-                cwd=self._path.parent,
+                recorded_tools=captured.get("tools", {}),
                 code=now,
                 watch=fresh_watch or None,
             )

@@ -132,11 +132,14 @@ class Sections(DossierCase):
         self.assertEqual(view["counts"]["disputed"], 1)
 
     def test_the_declared_status_is_flagged_when_it_disagrees(self):
-        self.claim("the memory use doubles", direction="refutes")
+        claim = self.claim("the residual falls below 1e-8")
+        self.led.run(self.led.proofs_of(claim)[0]["id"], "agent-1", "s1")
         root = self.led.status(self.hid)["seq"]
         self.led.declare_status(self.hid, "supported", root, "agent-1", "s1",
-                                reason="I believe it anyway")
+                                reason="a passing proof supports it")
+        self.led.retract(claim, "withdrawn", "wrong case", "agent-1", "s1")
         view = self.led.dossier(self.hid)
+        self.assertEqual(view["declared_state"], "supported")
         self.assertTrue(view["declaration_disagrees"])
 
     def test_a_quantity_claim_reads_as_its_restatement(self):

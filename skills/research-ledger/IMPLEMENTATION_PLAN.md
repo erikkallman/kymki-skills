@@ -49,9 +49,9 @@ keep resolving. Remaining release blockers for unattended use are:
   `supporting` or `refuting` to read assertions should use
   `asserted.supports` or `asserted.refutes`. The `counts` fields keep their
   original meaning.
-- Require currently qualifying grounds for supported and refuted
-  transitions. Keep withdrawal explicit and show when a prior declaration
-  loses support.
+- New supported and refuted declarations require a reason and a matching
+  computed state. Withdrawal requires a reason. The Dossier flags prior
+  declarations that lose their evidence and preserves their history.
 - Record assertion and artifact observation provenance separately from Claim
   identity and content digests. Audit scope and identity conflicts against
   existing stores before changing keys. Preserve available legacy provenance.
@@ -71,7 +71,9 @@ keep resolving. Remaining release blockers for unattended use are:
 - Apply the ADR execution policy to `run`, `observe` and wake checks.
   Bind approval to the exact execution request, enforce isolation for
   unattended execution, and preserve stderr, wall time, cwd, exit status and
-  available resource accounting in the Run record.
+  available resource accounting in the Run record. Inspection no longer
+  invokes version commands. Older Runs with recorded tools need a rerun to
+  pin their tool files.
 
 **Acceptance cases**
 

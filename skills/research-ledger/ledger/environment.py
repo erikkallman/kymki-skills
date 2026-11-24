@@ -12,6 +12,7 @@ import hashlib
 import json
 import platform
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -160,6 +161,20 @@ def code_in(command, cwd=None) -> dict:
     return found
 
 
+def tool_files(tools, cwd) -> dict:
+    """Pin tool executables and file arguments without invoking them."""
+    found = {}
+    for tool in tools:
+        command = [tool] if isinstance(tool, str) else list(tool)
+        if not command:
+            continue
+        executable = shutil.which(command[0])
+        if executable:
+            command[0] = str(Path(executable).absolute())
+        found.update(code_in(command, cwd=cwd))
+    return found
+
+
 def _remember(cache, key, work):
     """Look it up once. A missing cache means look it up every time."""
     if cache is None:
@@ -169,7 +184,8 @@ def _remember(cache, key, work):
     return cache[key]
 
 
-def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None, watch=None):
+def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None, watch=None,
+                recorded_tools=None):
     """Return the record and its hash.
 
     Inputs are sorted, so two Runs over the same Artifacts fingerprint alike
@@ -194,7 +210,10 @@ def fingerprint(inputs=(), tools=(), cwd=None, code=None, cache=None, watch=None
         record["watch"] = (
             watch if isinstance(watch, dict) else watch_paths(watch, cwd=cwd)
         )
-    if tools:
+    if recorded_tools is not None:
+        if recorded_tools:
+            record["tools"] = recorded_tools
+    elif tools:
         record["tools"] = {
             name: _remember(cache, ("tool", name), lambda t=tool: _tool_version(t))
             for name, tool in (

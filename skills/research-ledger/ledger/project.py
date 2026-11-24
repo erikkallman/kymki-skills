@@ -363,8 +363,7 @@ class Projections:
             # words are states, matching the word already used for artifacts.
             "declared_state": declared,
             "computed_state": computed,
-            "declaration_disagrees": declared not in ("open", "deferred")
-            and declared != computed,
+            "declaration_disagrees": declared in ("supported", "refuted") and declared != computed,
             "counts": counts,
             "evidence": evidence,
             "asserted": asserted,

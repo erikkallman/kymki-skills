@@ -167,8 +167,8 @@ class ShapeCase(unittest.TestCase):
 
         state = self.ledger("status", hid)["status"]["seq"]
         seen.append(("status write", self.ledger(
-            "status", hid, "--set", "supported", "--parent", state,
-            "--reason", "the run passed",
+            "status", hid, "--set", "withdrawn", "--parent", state,
+            "--reason", "the project scope changed",
         )))
         return seen
 

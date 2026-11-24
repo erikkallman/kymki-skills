@@ -196,13 +196,15 @@ class StatusChain(LedgerCase):
     def test_a_transition_follows_the_row_it_replaces(self):
         hid = self.hypothesis()
         root = self.led.status(hid)["seq"]
+        claim = self.claim(hypothesis=hid)
+        self.led.run(self.led.proofs_of(claim)[0]["id"], "agent-1", "s1")
         self.led.declare_status(hid, "supported", root, "agent-1", "s1", reason="two runs pass")
         self.assertEqual(self.led.status(hid)["status"], "supported")
 
     def test_two_transitions_from_one_parent_leave_one_winner(self):
         hid = self.hypothesis()
         root = self.led.status(hid)["seq"]
-        self.led.declare_status(hid, "supported", root, "agent-1", "s1", reason="runs pass")
+        self.led.declare_status(hid, "withdrawn", root, "agent-1", "s1", reason="scope changed")
         with self.assertRaises(Conflict):
             self.led.declare_status(hid, "refuted", root, "agent-2", "s2", reason="run fails")
         self.assertEqual(self.led.count("hypothesis_status"), 2)
@@ -210,7 +212,7 @@ class StatusChain(LedgerCase):
     def test_a_stale_parent_is_refused(self):
         hid = self.hypothesis()
         root = self.led.status(hid)["seq"]
-        self.led.declare_status(hid, "supported", root, "agent-1", "s1", reason="runs pass")
+        self.led.declare_status(hid, "withdrawn", root, "agent-1", "s1", reason="scope changed")
         with self.assertRaises(Conflict):
             self.led.declare_status(hid, "withdrawn", root, "agent-1", "s1", reason="late")
 

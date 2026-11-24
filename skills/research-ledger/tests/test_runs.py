@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -187,6 +188,21 @@ class Staleness(RunCase):
         state = self.led.run_state(run["seq"])
         self.assertEqual(state["state"], "stale")
         self.assertIn("environment", state["reason"])
+
+    def test_inspection_checks_tool_files_without_rerunning_version_commands(self):
+        tool = self.path.parent / "version.py"
+        tool.write_text("print('1.0')\n")
+        proof = self.record(self.execution(
+            [sys.executable, "-c", "pass"], tools=[[sys.executable, str(tool)]],
+        ))
+        run = self.led.run(proof, "agent-1", "s1")
+        with patch("ledger.environment.subprocess.run", side_effect=AssertionError("ran a command")):
+            self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+            self.assertEqual(self.led.dossier(self.hid)["computed_state"], "supported")
+            tool.write_text("print('2.0')\n")
+            state = self.led.run_state(run["seq"])
+            self.assertEqual(state["state"], "stale")
+            self.assertIn("tool files", state["reason"])
 
     def test_an_executed_run_goes_stale_when_an_input_is_purged(self):
         digest = self.led.add_bytes(b"input data", agent="agent-1", session="s1")

@@ -78,8 +78,8 @@ class TriageCase(unittest.TestCase):
         hid = self.hypothesis("this one gets answered")
         self.judge(hid, "cheap", "decisive")
         state = self.led.status(hid)
-        self.led.declare_status(hid, "refuted", state["seq"], "agent-1", "s1",
-                                reason="the search returned a counterexample")
+        self.led.declare_status(hid, "withdrawn", state["seq"], "agent-1", "s1",
+                                reason="the question is outside the project")
 
         queue = self.led.queue()
         self.assertEqual(queue["next"], [])

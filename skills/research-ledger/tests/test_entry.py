@@ -74,6 +74,18 @@ class Listing(EntryCase):
         # a later session cannot see what was refuted and asks it again.
         hid = self.hypothesis("this one gets refuted")
         seq = self.cli("status", hid)["status"]["seq"]
+        refused = self.cli("status", hid, "--set", "refuted", "--parent", seq,
+                           "--reason", "the search found a counterexample", expect=3)
+        self.assertIn("qualifying evidence reads open", refused["error"])
+        token = self.cli("search", "the counterexample finishes first")["token"]
+        written = self.cli(
+            "record", "--form", "prose", "--body", "solver B finishes first",
+            "--falsifier", "solver A finishes first", "--name", "solver-b",
+            "--hypothesis", hid, "--direction", "refutes", "--token", token,
+            "--proof-kind", "execution", "--proof-body",
+            json.dumps({"command": [sys.executable, "-c", "pass"], "expect": {"exit_code": 0}}),
+        )
+        self.cli("run", written["proofs"][0]["id"])
         self.cli("status", hid, "--set", "refuted", "--parent", seq,
                  "--reason", "the search found a counterexample")
 

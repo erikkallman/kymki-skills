@@ -39,8 +39,8 @@ def main(argv):
             )
         try:
             led.declare_status(
-                hypothesis_id, "supported", int(root_seq), agent, session,
-                reason="twelve claims recorded",
+                hypothesis_id, "withdrawn", int(root_seq), agent, session,
+                reason="the shared test question is closed",
             )
         except Conflict:
             pass
