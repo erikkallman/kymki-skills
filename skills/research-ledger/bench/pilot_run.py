@@ -1,0 +1,204 @@
+"""Run the unscored handoff pilot with a fresh agent adapter per session."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from pilot_grade import FIXTURES_PATH, fixtures, grade
+
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+ARMS = {
+    "cold": "Keep no handoff. Reestablish any findings you need in each session.",
+    "notes": "Write findings, source pointers and failed avenues to handoff/notes.md.",
+    "ledger": (
+        "Use the ledger skill in toolkit/SKILL.md. Run its CLI with PYTHONPATH=toolkit "
+        "and keep the database and referenced artifacts inside handoff/."
+    ),
+}
+STAGES = ("build", "interrupt", "resume")
+
+
+def dump(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def prompt(fixture, arm, stage):
+    instruction = fixture["build" if stage == "build" else "followup"]
+    lines = [instruction, "Read the JSON documents in sources/.", ARMS[arm]]
+    if stage == "interrupt":
+        lines += [
+            "Run python3 probe.py inspect. Record any resulting findings in your arm's",
+            "handoff before running python3 probe.py recheck.",
+        ]
+    if stage == "resume":
+        lines += [
+            "Run python3 probe.py recheck to inspect the current snapshot.",
+            "Write answer.json as an object with these fields:",
+            *(f"- {name}: {description}" for name, description in fixture["fields"].items()),
+            "- sources: object mapping cited source filenames to their revision strings.",
+        ]
+    return "\n".join(lines) + "\n"
+
+
+def prepare(work, fixture, arm, stage, previous):
+    work.mkdir()
+    handoff = work / "handoff"
+    if previous is None or arm == "cold":
+        handoff.mkdir()
+    else:
+        original = previous / "handoff"
+        if original.is_symlink() or any(path.is_symlink() for path in original.rglob("*")):
+            raise ValueError("handoff contains a symlink")
+        shutil.copytree(original, handoff)
+    if arm == "ledger":
+        toolkit = work / "toolkit"
+        toolkit.mkdir()
+        shutil.copytree(ROOT / "ledger", toolkit / "ledger", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copyfile(ROOT / "SKILL.md", toolkit / "SKILL.md")
+    shutil.copyfile(HERE / "pilot_probe.py", work / "probe.py")
+    source_dir = work / "sources"
+    source_dir.mkdir()
+    snapshot = dict(fixture["sources"])
+    revised_source, = fixture["revision"]
+    if stage == "resume":
+        snapshot.update(fixture["revision"])
+    if stage == "build":
+        snapshot = {name: snapshot[name] for name in ("history.json", revised_source)}
+    for name, item in snapshot.items():
+        dump(source_dir / name, item)
+    (work / ".revised-source").write_text(revised_source, encoding="utf-8")
+
+
+def kill_group(process):
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    process.wait()
+
+
+def session(command, work, record, stage, text, timeout):
+    record.mkdir()
+    (record / "prompt.txt").write_text(text, encoding="utf-8")
+    env = dict(os.environ, LEDGER_PILOT_STAGE=stage)
+    started = time.monotonic()
+    with (record / "prompt.txt").open("rb") as stdin, \
+            (record / "stdout.log").open("wb") as stdout, \
+            (record / "stderr.log").open("wb") as stderr:
+        process = subprocess.Popen(
+            command, cwd=work, env=env, stdin=stdin, stdout=stdout, stderr=stderr,
+            start_new_session=True,
+        )
+        try:
+            while True:
+                if stage == "interrupt" and (work / ".recheck-started").exists():
+                    outcome = "interrupted" if (work / ".inspect-produced").exists() else "missing_inspect"
+                    break
+                if process.poll() is not None:
+                    outcome = "missing_barrier" if stage == "interrupt" else "exited"
+                    if process.returncode:
+                        outcome = "failed"
+                    break
+                if time.monotonic() - started >= timeout:
+                    outcome = "timed_out"
+                    break
+                time.sleep(0.02)
+        finally:
+            kill_group(process)
+    metadata = read_json(work / "telemetry.json")
+    return {
+        "outcome": outcome,
+        "exit_code": process.returncode,
+        "seconds": time.monotonic() - started,
+        "inspect_produced": (work / ".inspect-produced").exists(),
+        "recheck_started": (work / ".recheck-started").exists(),
+        "telemetry": metadata,
+    }
+
+
+def read_json(path):
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeError):
+        return None
+
+
+def run_trial(output, fixture, arm, command, timeout):
+    trial = output / fixture["id"] / arm
+    work = trial / "workspace"
+    previous = None
+    stages = {}
+    for stage in STAGES:
+        record = trial / stage
+        trial.mkdir(parents=True, exist_ok=True)
+        prepare(work, fixture, arm, stage, previous)
+        stages[stage] = session(command, work, record, stage, prompt(fixture, arm, stage), timeout)
+        dump(record / "result.json", stages[stage])
+        # A fresh workspace at the same path keeps persisted Proof paths valid.
+        previous = work.rename(record / "workspace")
+    report = read_json(previous / "answer.json")
+    dump(trial / "answer.json", report)
+    return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
+
+
+def run(output, selected, command, seed, timeout):
+    order = list(ARMS)
+    random.Random(seed).shuffle(order)
+    schedule = [order[index % len(order):] + order[:index % len(order)]
+                for index in range(len(selected))]
+    output.mkdir()
+    manifest = {
+        "fixtures": [item["id"] for item in selected],
+        "fixtures_sha256": hashlib.sha256(FIXTURES_PATH.read_bytes()).hexdigest(),
+        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "dirty_diff": subprocess.check_output(["git", "diff", "HEAD", "--", "."], cwd=ROOT, text=True),
+        "driver": command, "seed": seed, "timeout_seconds": timeout,
+        "python": sys.version, "schedule": schedule,
+    }
+    dump(output / "manifest.json", manifest)
+    trials = [
+        run_trial(output, fixture, arm, command, timeout)
+        for fixture, arms in zip(selected, schedule)
+        for arm in arms
+    ]
+    for trial in trials:
+        fixture = next(item for item in selected if item["id"] == trial["fixture"])
+        trial["grade"] = grade(trial["report"], fixture["key"], fixture["sources"])
+    dump(output / "results.json", trials)
+    return trials
+
+
+def main():
+    available = fixtures()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True, help="directory that does not exist")
+    parser.add_argument("--fixture", choices=available, action="append")
+    parser.add_argument("--seed", type=int, default=4818)
+    parser.add_argument("--timeout", type=float, default=180)
+    parser.add_argument("driver", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.driver[1:] if args.driver[:1] == ["--"] else args.driver
+    if not command or args.timeout <= 0:
+        parser.error("provide a driver command and a positive timeout")
+    executable = shutil.which(command[0])
+    if executable is None:
+        parser.error("driver executable is unavailable")
+    command[0] = os.path.abspath(executable)
+    run(args.output.resolve(), [available[name] for name in dict.fromkeys(args.fixture or available)],
+        command, args.seed, args.timeout)
+
+
+if __name__ == "__main__":
+    main()

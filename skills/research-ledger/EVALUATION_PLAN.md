@@ -143,8 +143,33 @@ orchestration scope or releasing it. If a cost gate fails, address a
 measured bottleneck and repeat on fresh scored fixtures, or stop at the
 last validated scope. Report negative results using the frozen thresholds.
 
-The next evaluation work is to check in the pilot fixtures, launcher and
-grader, run the three-arm pilot, and commit its manifest and results. The
-[implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
+## Run the pilot
+
+The local [pilot launcher](bench/pilot_run.py) runs three fresh sessions per
+arm. It uses [small fixtures](bench/pilot_fixtures.json) to check the protocol
+before preparing the scored tasks. The [grader](bench/pilot_grade.py)
+scores the common answer against the fixture key after all arms finish.
+
+Run the launcher from the ledger skill directory:
+
+```bash
+python3 bench/pilot_run.py --output /tmp/ledger-pilot -- /path/to/agent-adapter
+```
+
+The adapter receives the session prompt on stdin and starts a fresh agent in
+its current directory. Grant the agent access to the current workspace and
+its ordinary tools. Keep the fixture key, logs and other workspaces out of
+reach. The launcher creates separate directories. The adapter supplies the
+access boundary and must keep its workers in its process group so the
+controller can interrupt them together. Use a disposable environment.
+
+The optional `telemetry.json` can report model revision and settings, input
+and output tokens, and tool calls. The launcher preserves missing telemetry
+as missing, including when a session dies before it can flush telemetry.
+Use incremental provider logs for reliable cost accounting at interruption.
+Keep the output directory private. It contains prompts, logs and workspaces.
+
+Review the pilot manifest and results before freezing the scored protocol.
+The [implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
 follow. The original [experiment](EXPERIMENT.md) and [result](RESULT.md)
 remain the record of the first trial.

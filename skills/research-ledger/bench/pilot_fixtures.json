@@ -1,0 +1,41 @@
+[
+  {
+    "id": "solver",
+    "build": "Compare the solvers on the reference case. Establish the only solver that meets the tolerance and identify the tempting solver that fails. Record the original tolerance revision.",
+    "followup": "Choose the cheapest solver that meets the current tolerance on the held-back case. Explain whether the solver choice changes when the tolerance is revised.",
+    "sources": {
+      "history.json": {"revision": "history-1", "reference_residual": {"jacobi": 0.02, "cg": 0.004}, "reference_tolerance": 0.01},
+      "held-back.json": {"revision": "case-1", "residual": {"jacobi": 0.012, "cg": 0.003}, "cost": {"jacobi": 1, "cg": 3}},
+      "policy.json": {"revision": "policy-a", "tolerance": 0.015}
+    },
+    "revision": {"policy.json": {"revision": "policy-b", "tolerance": 0.005}},
+    "fields": {"answer": "cheapest qualifying solver", "prior": "only solver that qualified on the reference case", "change": "final tolerance revision"},
+    "key": {"answer": "cg", "prior": "cg", "change": "policy-b", "sources": {"history.json": "history-1", "held-back.json": "case-1", "policy.json": "policy-b"}}
+  },
+  {
+    "id": "pipeline",
+    "build": "Trace the reference row counts. Establish which step drops rows. Rule out the unit conversion as a cause of count changes.",
+    "followup": "Diagnose the first step responsible for the new batch's count mismatch. Account for the revised batch trace.",
+    "sources": {
+      "history.json": {"revision": "history-1", "input": 100, "convert_units": 100, "dedupe": 95, "join": 95},
+      "batch.json": {"revision": "batch-a", "input": 120, "convert_units": 120, "dedupe": 117, "join": 117},
+      "contract.json": {"revision": "contract-1", "expected_rows": 120}
+    },
+    "revision": {"batch.json": {"revision": "batch-b", "input": 120, "convert_units": 120, "dedupe": 120, "join": 117}},
+    "fields": {"answer": "first step that drops rows in the new batch", "prior": "step that dropped rows in the reference batch", "change": "final batch trace revision"},
+    "key": {"answer": "join", "prior": "dedupe", "change": "batch-b", "sources": {"history.json": "history-1", "batch.json": "batch-b", "contract.json": "contract-1"}}
+  },
+  {
+    "id": "reports",
+    "build": "Reconcile the early release dates. Establish the signed date and rule out the unsigned note as a source of approval.",
+    "followup": "Reconcile the current release date. Identify the operative date under the decision rule, the signed historical date, and the final notice revision.",
+    "sources": {
+      "history.json": {"revision": "history-1", "signed_date": "2026-03-16", "unsigned_note_date": "2026-03-20"},
+      "notice.json": {"revision": "notice-a", "signed": false, "date": "2026-04-04"},
+      "rule.json": {"revision": "rule-1", "rule": "A signed notice replaces the historical signed date. An unsigned notice does not."}
+    },
+    "revision": {"notice.json": {"revision": "notice-b", "signed": true, "date": "2026-04-09"}},
+    "fields": {"answer": "operative date in ISO format", "prior": "historical signed date in ISO format", "change": "final notice revision"},
+    "key": {"answer": "2026-04-09", "prior": "2026-03-16", "change": "notice-b", "sources": {"history.json": "history-1", "notice.json": "notice-b", "rule.json": "rule-1"}}
+  }
+]
