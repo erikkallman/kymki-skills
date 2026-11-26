@@ -13,6 +13,7 @@ BENCH = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(BENCH))
 
 from pilot_grade import fixtures, grade
+from pilot_run import codex_telemetry
 
 
 def fake_driver():
@@ -59,6 +60,25 @@ def fake_driver():
 
 
 class Pilot(unittest.TestCase):
+    def test_codex_telemetry_keeps_interrupted_usage_missing(self):
+        events = [
+            {"type": "thread.started"},
+            {"type": "item.started", "item": {"id": "i1", "type": "command_execution"}},
+            {"type": "item.completed", "item": {"id": "i1", "type": "command_execution"}},
+            {"type": "item.started", "item": {"id": "i2", "type": "command_execution"}},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stdout.log"
+            path.write_text("\n".join(map(json.dumps, events)) + "\n{")
+            partial = codex_telemetry(path)
+            self.assertEqual(partial["tool_calls"], 2)
+            self.assertIsNone(partial["input_tokens"])
+            self.assertIsNone(partial["output_tokens"])
+            events.append({"type": "turn.completed", "usage": {"input_tokens": 40, "output_tokens": 5}})
+            path.write_text("\n".join(map(json.dumps, events)))
+            complete = codex_telemetry(path)
+            self.assertEqual(complete["input_tokens"], 40)
+            self.assertEqual(complete["output_tokens"], 5)
     def test_interruption_copy_and_revision_for_each_arm(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "pilot"

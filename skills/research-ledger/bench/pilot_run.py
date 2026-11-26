@@ -22,7 +22,9 @@ ARMS = {
     "notes": "Write findings, source pointers and failed avenues to handoff/notes.md.",
     "ledger": (
         "Use the ledger skill in toolkit/SKILL.md. Run its CLI with PYTHONPATH=toolkit "
-        "and keep the database and referenced artifacts inside handoff/."
+        "and keep the database and referenced artifacts inside handoff/. "
+        "Use --trusted-local only for commands you authored over the supplied fixture. "
+        "The pilot launches a fresh agent for each stage."
     ),
 }
 STAGES = ("build", "interrupt", "resume")
@@ -116,6 +118,8 @@ def session(command, work, record, stage, text, timeout):
         finally:
             kill_group(process)
     metadata = read_json(work / "telemetry.json")
+    if metadata is None:
+        metadata = codex_telemetry(record / "stdout.log")
     return {
         "outcome": outcome,
         "exit_code": process.returncode,
@@ -133,6 +137,44 @@ def read_json(path):
         return json.loads(path.read_text(encoding="utf-8"))
     except (ValueError, UnicodeError):
         return None
+
+
+def codex_telemetry(path):
+    """Read usage and tool events already written before interruption."""
+    usage = []
+    tool_items = set()
+    recognized = False
+    with path.open(encoding="utf-8", errors="replace") as log:
+        for line in log:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "thread.started":
+                recognized = True
+            if kind == "turn.completed" and isinstance(event.get("usage"), dict):
+                usage.append(event["usage"])
+            if kind in ("item.started", "item.completed"):
+                item = event.get("item")
+                if isinstance(item, dict) and item.get("type") in (
+                    "command_execution", "file_change", "mcp_tool_call", "web_search",
+                ):
+                    if isinstance(item.get("id"), str):
+                        tool_items.add(item["id"])
+    if not recognized:
+        return None
+    return {
+        "provider": "codex",
+        "tool_calls": len(tool_items),
+        "input_tokens": sum(row["input_tokens"] for row in usage)
+        if usage and all(type(row.get("input_tokens")) is int for row in usage) else None,
+        "output_tokens": sum(row["output_tokens"] for row in usage)
+        if usage and all(type(row.get("output_tokens")) is int for row in usage) else None,
+        "completed_turns": len(usage),
+    }
 
 
 def run_trial(output, fixture, arm, command, timeout):
@@ -158,7 +200,7 @@ def run(output, selected, command, seed, timeout):
     random.Random(seed).shuffle(order)
     schedule = [order[index % len(order):] + order[:index % len(order)]
                 for index in range(len(selected))]
-    output.mkdir()
+    output.mkdir(mode=0o700)
     manifest = {
         "fixtures": [item["id"] for item in selected],
         "fixtures_sha256": hashlib.sha256(FIXTURES_PATH.read_bytes()).hexdigest(),

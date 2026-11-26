@@ -163,11 +163,33 @@ reach. The launcher creates separate directories. The adapter supplies the
 access boundary and must keep its workers in its process group so the
 controller can interrupt them together. Use a disposable environment.
 
+For the [Codex adapter](bench/pilot_codex.py), use a signed-in Codex CLI
+with named permission profiles. Run from the ledger skill directory with
+a fresh output directory under the user's private temporary directory.
+For example:
+
+```bash
+pilot_parent=$(mktemp -d)
+python3 bench/pilot_run.py --output "$pilot_parent/run" -- \
+  python3 "$PWD/bench/pilot_codex.py"
+```
+
+The adapter checks that tools can write in the session workspace and cannot
+read an adjacent fixture file. It stops before calling the model if that
+check fails. It starts each session with an empty Codex context, disables
+tool network access, and uses the existing CLI sign-in. Pass `--model` to
+the adapter to pin the pilot model. Before scored runs, record the CLI
+version and the resolved model and settings in the manifest.
+
 The optional `telemetry.json` can report model revision and settings, input
 and output tokens, and tool calls. The launcher preserves missing telemetry
 as missing, including when a session dies before it can flush telemetry.
 Use incremental provider logs for reliable cost accounting at interruption.
 Keep the output directory private. It contains prompts, logs and workspaces.
+For Codex, the launcher reads tool events and completed-turn usage from
+the JSONL log if the adapter supplies no telemetry file. An interrupted
+turn can have tool counts with missing token counts. Such a run can check
+the protocol. It cannot establish an end-to-end token cost.
 
 Review the pilot manifest and results before freezing the scored protocol.
 The [implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
