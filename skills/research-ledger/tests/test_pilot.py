@@ -14,6 +14,7 @@ sys.path.insert(0, str(BENCH))
 
 from pilot_grade import fixtures, grade
 from pilot_run import codex_telemetry
+from pilot_summary import summarize
 
 
 def fake_driver():
@@ -60,6 +61,23 @@ def fake_driver():
 
 
 class Pilot(unittest.TestCase):
+    def test_summary_requires_all_stages_for_total_usage(self):
+        trial = {
+            "fixture": "solver", "arm": "notes", "grade": {"score": 100, "critical": []},
+            "stages": {
+                "build": {"seconds": 2, "outcome": "exited",
+                          "telemetry": {"tool_calls": 1, "input_tokens": 40, "output_tokens": 5}},
+                "interrupt": {"seconds": 3, "outcome": "interrupted",
+                              "telemetry": {"tool_calls": 3, "input_tokens": None}},
+                "resume": {"seconds": 5, "outcome": "exited",
+                           "telemetry": {"tool_calls": 2, "input_tokens": 50, "output_tokens": 7}},
+            },
+        }
+        summary = summarize(trial)
+        self.assertEqual(summary["seconds"], 10)
+        self.assertEqual(summary["tool_calls"], 6)
+        self.assertIsNone(summary["input_tokens"])
+        self.assertIsNone(summary["output_tokens"])
     def test_codex_telemetry_keeps_interrupted_usage_missing(self):
         events = [
             {"type": "thread.started"},

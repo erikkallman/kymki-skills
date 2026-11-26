@@ -191,6 +191,11 @@ the JSONL log if the adapter supplies no telemetry file. An interrupted
 turn can have tool counts with missing token counts. Such a run can check
 the protocol. It cannot establish an end-to-end token cost.
 
+Run `python3 bench/pilot_summary.py PATH_TO_RESULTS_JSON` to see per-arm
+scores, elapsed time and tool counts. Add `--require-complete-usage` before
+using the results for a token-cost decision. The command exits nonzero if
+any stage lacks token counts.
+
 Review the pilot manifest and results before freezing the scored protocol.
 The [implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
 follow. The original [experiment](EXPERIMENT.md) and [result](RESULT.md)
