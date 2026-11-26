@@ -85,8 +85,10 @@ keep resolving. Remaining release blockers for unattended use are:
   a private network namespace, and read-only mounts for system tools and
   declared Artifact bytes. It exposes each stored input at
   `/inputs/sha256:HEX` and uses bounded temporary storage at `/work` and
-  `/tmp`. Wake checks still require local approval. Verify the integrated
-  runner on a Bubblewrap host before enabling unattended use. Run
+  `/tmp`. Wake checks still require local approval. On 2026-11-26, the
+  integrated runner at `d4c2851` passed all four isolation tests on Streamyboi
+  (Linux x86_64, Bubblewrap 0.11.1). Rerun these tests on the target host
+  before unattended use:
   `LEDGER_TEST_ISOLATION=1 python3 -m unittest discover -s tests -p test_isolation.py`
   from the skill directory.
 
