@@ -69,6 +69,7 @@ class Client:
             if kind:
                 emit(method.replace("/", "."), item={
                     "id": item["id"], "type": kind, "command": item.get("command"),
+                    "duration_ms": item.get("durationMs"), "exit_code": item.get("exitCode"),
                 })
         elif method == "turn/completed":
             turn = params["turn"]

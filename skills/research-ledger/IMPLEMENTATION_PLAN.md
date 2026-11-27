@@ -138,10 +138,12 @@ search. It still visits relevant Claims, and search scans the store.
   for subsequent writes. Claims, Proofs and Runs keep their existing IDs.
   The receipt covers Claim writes. An approved `observe` call can still
   launch a new Run when repeated.
-- Use pilot logs to decide if a guided entry command is worth adding. If
-  repeated subprocess starts dominate, measure a local long-lived JSONL
-  process against the current CLI. Commit each completed probe durably and
-  preserve the existing batch API for Claims discovered together.
+- The [pilot workflow logs](PILOT_RESULT.md#ledger-workflow) show frequent
+  ledger calls and help lookups. They lack the timing needed to isolate
+  startup costs. The app-server adapter now collects shell durations. Use
+  a timed workflow to decide whether to test a guided entry command or a
+  long-lived JSONL process. Commit each completed probe durably and preserve
+  the batch API for Claims discovered together.
 - Benchmark time and SQL work for search and Dossier separately over
   stores with Runs. The [local read benchmark](#search-and-dossier-read-cost)
   found one Canonical Name query per Claim. Search now reads names in one

@@ -145,6 +145,7 @@ def codex_telemetry(path):
     """Read usage and tool events already written before interruption."""
     usage = []
     tool_items = set()
+    completed_commands = {}
     recognized = False
     provider_error = None
     observed_usage = None
@@ -178,11 +179,17 @@ def codex_telemetry(path):
                 ):
                     if isinstance(item.get("id"), str):
                         tool_items.add(item["id"])
+                        if kind == "item.completed" and item["type"] == "command_execution":
+                            completed_commands[item["id"]] = item.get("duration_ms")
     if not recognized:
         return None
     return {
         "provider": "codex",
         "tool_calls": len(tool_items),
+        "completed_commands": len(completed_commands),
+        "completed_command_duration_ms": sum(completed_commands.values())
+        if completed_commands and all(type(ms) is int and ms >= 0
+                                      for ms in completed_commands.values()) else None,
         "input_tokens": sum(row["input_tokens"] for row in usage)
         if usage and all(type(row.get("input_tokens")) is int for row in usage) else None,
         "output_tokens": sum(row["output_tokens"] for row in usage)

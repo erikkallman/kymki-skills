@@ -52,6 +52,17 @@ work directly from the supplied data. Ledger took about two to four times
 as long as Cold on these fixtures. The result motivates larger tasks
 with meaningful prior work for the scored evaluation.
 
+## Ledger workflow
+
+The three Ledger runs started 62 shell tool items. Of these, 44 invoked
+the ledger directly or included ledger subprocess calls in a script.
+Seven of the 44 included a CLI help lookup. The JSONL logs omit shell
+durations, and a shell item can launch several subprocesses. These counts
+show frequent ledger interaction. They cannot establish how much time went
+to Python startup, model reasoning or composing commands. The app-server
+adapter now records the reported duration of completed shell items for
+follow-up measurement.
+
 ## Measurement limit
 
 The CLI reported token counts for completed turns. It omitted usage for

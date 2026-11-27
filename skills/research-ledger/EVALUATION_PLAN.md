@@ -196,6 +196,10 @@ the resolved model and reasoning effort. The controller stores the last
 snapshot as `observed_usage`. For an interrupted turn, treat it as a lower
 bound until the logs establish that it includes the response that requested
 the barrier. The summary requires complete token counts for cost decisions.
+The app-server also reports shell command durations. The controller totals
+durations for completed commands when each one has a timing. A command in
+progress at interruption is outside this total. Commands can overlap, so
+the total measures command time and can exceed the session's wall time.
 
 On a provider usage-limit or rate-limit failure, the launcher keeps the
 stage logs, marks the partial block ungraded, and stops before starting

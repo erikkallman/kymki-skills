@@ -116,6 +116,17 @@ class Pilot(unittest.TestCase):
                         "inputTokens": count, "outputTokens": 4, "cachedInputTokens": 0,
                     }}},
                 })
+            client.handle({
+                "method": "item/completed",
+                "params": {"item": {
+                    "id": "i1", "type": "commandExecution", "command": "true",
+                    "durationMs": 17, "exitCode": 0,
+                }},
+            })
+            client.handle({
+                "method": "item/started",
+                "params": {"item": {"id": "i2", "type": "commandExecution", "command": "sleep 30"}},
+            })
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "stdout.log"
             path.write_text(events.getvalue())
@@ -123,6 +134,9 @@ class Pilot(unittest.TestCase):
             self.assertEqual(partial["model"], "fixture")
             self.assertEqual(partial["observed_usage"]["input_tokens"], 35)
             self.assertIsNone(partial["input_tokens"])
+            self.assertEqual(partial["tool_calls"], 2)
+            self.assertEqual(partial["completed_commands"], 1)
+            self.assertEqual(partial["completed_command_duration_ms"], 17)
 
     def test_quota_fault_invalidates_the_block_without_launching_more_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:
