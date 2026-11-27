@@ -143,11 +143,13 @@ search. It still visits relevant Claims, and search scans the store.
   process against the current CLI. Commit each completed probe durably and
   preserve the existing batch API for Claims discovered together.
 - Benchmark time and SQL work for search and Dossier separately over
-  realistic stores with Runs. Add indexed or FTS search and further
-  projections where measurements justify them. Preserve search recall,
-  staleness semantics and accurate counts. Use observed duplicates and
-  conflations to decide whether Claim merge and split need first-class
-  workflows.
+  stores with Runs. The [local read benchmark](#search-and-dossier-read-cost)
+  found one Canonical Name query per Claim. Search now reads names in one
+  query when requested. It still scans Claims. Add indexed or FTS search
+  and further projections where measurements justify them. Preserve
+  search recall, staleness semantics and accurate counts. Use observed
+  duplicates and conflations to decide whether Claim merge and split
+  need first-class workflows.
 
 **Acceptance cases**
 
@@ -167,6 +169,32 @@ search. It still visits relevant Claims, and search scans the store.
 **Exit gate** — The ledger passes the scored quality, recovery and cost gates
 against both Cold and Notes before coordinator development. If it falls
 short, fix a measured bottleneck and retest or keep the standalone ledger.
+
+#### Search and Dossier read cost
+
+Run `python3 bench/read_cost.py` from the skill directory. It creates a
+fresh ledger per size with four Hypotheses, fresh citations, aged
+measurements, and failed repeat Runs. Searches check that the intended
+Claim is returned by words and by Canonical Name. The Dossier check
+compares assertion and qualifying evidence counts. Search timings include
+writing the search token. Both operations exclude Python startup.
+
+On macOS with SQLite 3.35.5, nine repetitions gave these median times.
+The benchmark took SQL counts in a separate repetition.
+
+| Claims / Runs | Operation | Before ms | After ms | SQL statements before → after |
+| --- | --- | ---: | ---: | ---: |
+| 128 / 143 | Search words | 0.679 | 0.477 | 132 → 4 |
+| 128 / 143 | Search names | 0.675 | 0.536 | 132 → 5 |
+| 128 / 143 | Dossier | 2.386 | 2.452 | 511 → 511 |
+| 1,024 / 1,151 | Search words | 4.890 | 3.224 | 1,028 → 4 |
+| 1,024 / 1,151 | Search names | 4.862 | 3.794 | 1,028 → 5 |
+| 1,024 / 1,151 | Dossier | 18.606 | 19.459 | 3,983 → 3,983 |
+
+At 1,024 Claims, the approximate SQLite step count dropped from 38,900
+to 25,600 for word search and from 39,100 to 29,900 for named search.
+The Dossier used about 94,100 steps in both runs. These are local
+operation timings. The paired evaluation measures the full workflow.
 
 ### Phase 3 — Prototype coordination beside the ledger
 

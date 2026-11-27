@@ -21,6 +21,7 @@ import secrets
 import shutil
 import sqlite3
 import tempfile
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
@@ -860,27 +861,28 @@ class Ledger(Projections):
         """
         wanted = search_words(query)
         named = set(names)
-        candidates = []
-        for row in self._conn.execute(
+        claims = self._conn.execute(
             "SELECT c.id AS id, c.form AS form, c.restatement AS restatement, "
             "p.body AS body FROM claims c "
             "JOIN phrasings p ON p.claim_id = c.id "
             "WHERE p.seq = (SELECT MAX(seq) FROM phrasings WHERE claim_id = c.id)"
-        ):
+        )
+        # Read names while the Claim cursor holds its snapshot.
+        name_matches = Counter()
+        if named:
+            name_matches.update(
+                row["claim_id"]
+                for row in self._conn.execute("SELECT claim_id, name FROM claim_names")
+                if row["name"] in named
+            )
+        candidates = []
+        for row in claims:
             # Both, because a quantity is findable by its sentence and by the
             # names inside its JSON, and a searcher knows only one of them.
             shared_words = len(
                 wanted & (search_words(row["body"]) | search_words(row["restatement"] or ""))
             )
-            shared_names = len(
-                named
-                & {
-                    found["name"]
-                    for found in self._conn.execute(
-                        "SELECT name FROM claim_names WHERE claim_id = ?", (row["id"],)
-                    )
-                }
-            )
+            shared_names = name_matches[row["id"]]
             if shared_words >= 2 or shared_names >= 1:
                 candidates.append(
                     {
