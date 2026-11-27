@@ -22,10 +22,11 @@ history, same-machine concurrency and crash recovery.
 
 The boundary ADR records the architecture decision. The thresholds in the
 [paired evaluation plan](EVALUATION_PLAN.md#pilot-and-decision-gates) are
-proposed until the pilot. The local fixtures, launcher and grader are in
-`bench/`. Run the Cold, Notes and Ledger pilot with a fresh agent adapter
-that isolates each session. Freeze the scored protocol after the pilot and
-run the current ledger through it with reviewed fixture commands in a
+proposed until the scored run. The [live pilot](PILOT_RESULT.md) exercised
+Cold, Notes and Ledger on all three fixture families. The Codex adapter
+isolates each session. Prepare larger scored fixtures and verify complete
+usage capture at the interruption boundary before freezing the protocol.
+Run the current ledger through it with reviewed fixture commands in a
 disposable workspace. The 2026-08 [result](RESULT.md) remains the original
 cost result.
 

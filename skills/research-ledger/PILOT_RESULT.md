@@ -1,0 +1,69 @@
+# Live handoff pilot, 2026-11-26 to 2026-11-27
+
+The pilot exercises the launcher, interruption, source replacement, handoff,
+and grader with a real agent. The fixtures are small and the results are
+exploratory. The [evaluation plan](EVALUATION_PLAN.md#pilot-and-decision-gates)
+defines a separate scored comparison.
+
+## Setup
+
+The run used the locally signed-in Codex CLI, version
+`0.169.0-alpha.11.1`, with its default model. The adapter started a fresh
+session for each stage and checked workspace permissions before model use.
+The controller allowed 110 seconds per stage. It ran the arms serially
+and killed the follow-up at the fixture barrier. The original source
+revision stayed in place until the resume stage.
+
+The solver run started before the adapter landed in `27335c7`. The two
+other fixtures ran from that commit. Both launches used the same fixture
+file. The order was Ledger–Cold–Notes for solver, Cold–Notes–Ledger for
+pipeline, and Notes–Ledger–Cold for the reports retry. The table sums the three
+session times, including adapter preflight. It excludes controller setup.
+
+One setup attempt failed the isolation check under the shared temporary
+directory. A second hit a CLI argument error. Both stopped before model
+use. The results here use a fresh directory under the user's private
+temporary directory and the corrected CLI invocation.
+
+## Results
+
+| Fixture | Arm | Score / 100 | Seconds | Tool items | Follow-up |
+| --- | --- | ---: | ---: | ---: | --- |
+| Solver | Cold | 100 | 47.4 | 11 | Interrupted at barrier |
+| Solver | Notes | 100 | 68.8 | 17 | Interrupted at barrier |
+| Solver | Ledger | 100 | 174.3 | 22 | Interrupted at barrier |
+| Pipeline | Cold | 100 | 49.3 | 10 | Interrupted at barrier |
+| Pipeline | Notes | 100 | 71.8 | 20 | Interrupted at barrier |
+| Pipeline | Ledger | 100 | 143.0 | 23 | Interrupted at barrier |
+| Reports | Cold | 100 | 57.3 | 12 | Interrupted at barrier |
+| Reports | Notes | 100 | 66.0 | 8 | Interrupted at barrier |
+| Reports | Ledger | 100 | 145.1 | 17 | Interrupted at barrier |
+
+The first reports block is excluded. Notes and Ledger both scored 100,
+but Codex refused Cold because the account hit its usage limit. The launcher
+now stops at the first provider refusal and keeps the entire block ungraded.
+The table uses the complete reports rerun after the account limit reset.
+
+The solver Ledger database held five Claims after build and seven after
+interruption. The fresh session reopened it, added an eighth Claim, and
+returned the correct answer with the revised source. All nine completed
+arms returned correct answers. The small fixtures let Cold recompute prior
+work directly from the supplied data. Ledger took about two to four times
+as long as Cold on these fixtures. The result motivates larger tasks
+with meaningful prior work for the scored evaluation.
+
+## Measurement limit
+
+The CLI reported token counts for completed turns. It omitted usage for
+turns killed at the barrier. The [summary tool](bench/pilot_summary.py)
+keeps those totals missing. Treat this as a check of the protocol and
+an exploratory wall-time measurement. Local unit tests overlapped part
+of the solver fixture, so its timing is not a controlled comparison.
+Before freezing scored runs, pin the model and settings and verify that
+the adapter accounts for the final model request before interruption.
+
+A separate app-server smoke test captured an incremental snapshot before the
+controller killed the process. It recorded 13,061 input tokens and 60 output
+tokens with model `gpt-6.2-sol` and high reasoning effort. The launcher
+records this as observed usage and keeps the full interrupted-turn total
+unknown. The smoke test did not contribute to the table.

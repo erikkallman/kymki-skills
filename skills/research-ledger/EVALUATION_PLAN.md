@@ -191,6 +191,12 @@ the JSONL log if the adapter supplies no telemetry file. An interrupted
 turn can have tool counts with missing token counts. Such a run can check
 the protocol. It cannot establish an end-to-end token cost.
 
+Pass `--app-server` to the Codex adapter to stream usage snapshots and record
+the resolved model and reasoning effort. The controller stores the last
+snapshot as `observed_usage`. For an interrupted turn, treat it as a lower
+bound until the logs establish that it includes the response that requested
+the barrier. The summary requires complete token counts for cost decisions.
+
 On a provider usage-limit or rate-limit failure, the launcher keeps the
 stage logs, marks the partial block ungraded, and stops before starting
 another session. Retry all arms for that fixture after provider recovery.
@@ -200,7 +206,8 @@ scores, elapsed time and tool counts. Add `--require-complete-usage` before
 using the results for a token-cost decision. The command exits nonzero if
 any stage lacks token counts.
 
-Review the pilot manifest and results before freezing the scored protocol.
+Review the [live pilot results](PILOT_RESULT.md) before freezing the scored
+protocol.
 The [implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
 follow. The original [experiment](EXPERIMENT.md) and [result](RESULT.md)
 remain the record of the first trial.

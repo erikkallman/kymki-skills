@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+import pilot_app_server
+
 
 def overrides(work, stage):
     profile = "ledger_pilot"
@@ -58,6 +60,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--model")
+    parser.add_argument("--app-server", action="store_true", help="stream incremental usage")
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     work = Path.cwd().resolve()
@@ -69,6 +72,14 @@ def main():
         verify_boundary(args.codex, work, config)
     except (OSError, subprocess.SubprocessError) as error:
         sys.exit(f"pilot isolation preflight failed: {error}")
+    if args.app_server:
+        try:
+            return pilot_app_server.run(
+                args.codex, work, config, args.model,
+                "" if args.check_only else sys.stdin.read(), check_only=args.check_only,
+            )
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            sys.exit(f"pilot app-server failed: {error}")
     if args.check_only:
         return
     command = [
@@ -83,4 +94,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

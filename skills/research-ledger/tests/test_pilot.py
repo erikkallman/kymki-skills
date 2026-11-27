@@ -1,12 +1,14 @@
 """Exercise the local pilot protocol without a model provider."""
 
 import json
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 
 
 BENCH = Path(__file__).resolve().parents[1] / "bench"
@@ -15,6 +17,7 @@ sys.path.insert(0, str(BENCH))
 from pilot_grade import fixtures, grade
 from pilot_run import codex_telemetry
 from pilot_summary import summarize
+from pilot_app_server import Client
 
 
 def fake_driver():
@@ -98,6 +101,26 @@ class Pilot(unittest.TestCase):
             complete = codex_telemetry(path)
             self.assertEqual(complete["input_tokens"], 40)
             self.assertEqual(complete["output_tokens"], 5)
+
+    def test_app_server_snapshots_survive_without_counting_as_complete_usage(self):
+        events = io.StringIO()
+        client = Client(None)
+        with redirect_stdout(events):
+            print(json.dumps({"type": "thread.started", "model": "fixture"}))
+            for count in (12, 35):
+                client.handle({
+                    "method": "thread/tokenUsage/updated",
+                    "params": {"tokenUsage": {"total": {
+                        "inputTokens": count, "outputTokens": 4, "cachedInputTokens": 0,
+                    }}},
+                })
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stdout.log"
+            path.write_text(events.getvalue())
+            partial = codex_telemetry(path)
+            self.assertEqual(partial["model"], "fixture")
+            self.assertEqual(partial["observed_usage"]["input_tokens"], 35)
+            self.assertIsNone(partial["input_tokens"])
 
     def test_quota_fault_invalidates_the_block_without_launching_more_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:

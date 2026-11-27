@@ -147,6 +147,8 @@ def codex_telemetry(path):
     tool_items = set()
     recognized = False
     provider_error = None
+    observed_usage = None
+    identity = {}
     with path.open(encoding="utf-8", errors="replace") as log:
         for line in log:
             try:
@@ -158,6 +160,10 @@ def codex_telemetry(path):
             kind = event.get("type")
             if kind == "thread.started":
                 recognized = True
+                identity = {key: event[key] for key in ("model", "model_provider", "reasoning_effort")
+                            if key in event}
+            if kind == "usage.updated" and isinstance(event.get("usage"), dict):
+                observed_usage = event["usage"]
             if kind == "turn.completed" and isinstance(event.get("usage"), dict):
                 usage.append(event["usage"])
             if kind == "turn.failed":
@@ -183,6 +189,8 @@ def codex_telemetry(path):
         if usage and all(type(row.get("output_tokens")) is int for row in usage) else None,
         "completed_turns": len(usage),
         "provider_error": provider_error,
+        "observed_usage": observed_usage,
+        **identity,
     }
 
 
