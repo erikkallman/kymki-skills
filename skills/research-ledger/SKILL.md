@@ -88,9 +88,9 @@ There is no closing step, and you must not invent one. The sessions that learn
 the most are the sessions that run out of context, so a claim you plan to write
 at the end is a claim that may never exist.
 
-Search first, then record. The store refuses a write with no fresh search behind
-it, because a claim's identity is the hash of its first wording: miss the
-existing claim and you split one assertion's proofs across two rows.
+Search first, then record. Use a fresh search token from the same agent and
+session for each claim write. If you lose the response to `record`, resend the
+same request with its original token. The store returns the existing claim ID.
 
 ```bash
 python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
@@ -136,11 +136,12 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
 
 After [local execution review](#review-local-execution), add
 `--approve-local APPROVAL` to record the claim and run its proof. The store
-checks the claim before it launches the command.
+checks the claim before it launches the command. If you lose the response to
+`observe`, inspect the proof's runs before deciding whether to call it again.
 
-**One commit for a batch.** Hand `record --from` a JSON list and every claim is
-written in one transaction. Every claim is checked before any is written, so a
-batch that would be refused leaves nothing behind.
+**One commit for a batch.** Hand `record --from` a JSON list with a separate
+search token for each claim. If a write in the batch fails, the transaction
+rolls back both the claims and their token use.
 
 This does not license batching at the end of a session. A claim you plan to
 write later is a claim that may never exist, and that rule has not moved. Batch

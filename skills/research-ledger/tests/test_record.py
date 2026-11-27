@@ -5,7 +5,9 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -209,10 +211,43 @@ class ManyAtOnce(RecordCase):
 
     def test_a_bad_hypothesis_refuses_the_whole_batch(self):
         claims = self.batch(3)
-        claims[1]["relevance"] = {"hypothesis": "h_missing", "direction": "supports"}
+        valid = claims[1]
+        claims[1] = dict(valid, relevance={"hypothesis": "h_missing", "direction": "supports"})
         with self.assertRaises(Invalid):
             self.led.record_many(claims, agent="agent-1", session="s1")
         self.assertEqual(self.led.count("claims"), 0)
+        claims[1] = valid
+        self.assertEqual(len(self.led.record_many(claims, agent="agent-1", session="s1")), 3)
+
+    def test_a_shared_token_refuses_the_whole_batch(self):
+        first, second = self.batch(2)
+        with self.assertRaisesRegex(StaleToken, "already used"):
+            self.led.record_many(
+                [first, dict(second, token=first["token"])], agent="agent-1", session="s1",
+            )
+        self.assertEqual(self.led.count("claim_assertions"), 0)
+        self.assertEqual(self.led.count("record_receipts"), 0)
+        self.assertEqual(len(self.led.record_many([first, second], "agent-1", "s1")), 2)
+
+    def test_writers_racing_on_one_token_commit_one_request(self):
+        first, second = self.batch(2)
+        start = Barrier(2, timeout=5)
+
+        def write(draft):
+            ledger = Ledger.open(self.path)
+            try:
+                start.wait()
+                return ledger.record_many([draft], "agent-1", "s1")
+            except StaleToken:
+                return []
+            finally:
+                ledger.close()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(write, [first, dict(second, token=first["token"])]))
+        self.assertEqual(sorted(map(len, results)), [0, 1])
+        self.assertEqual(self.led.count("claim_assertions"), 1)
+        self.assertEqual(self.led.count("record_receipts"), 1)
 
     def test_a_stale_token_refuses_the_whole_batch(self):
         claims = self.batch(3)
@@ -302,6 +337,40 @@ class SearchBeforeWrite(RecordCase):
         token = self.led.search("anything", agent="agent-2", session="s2")["token"]
         with self.assertRaises(StaleToken):
             self.record(agent="agent-1", token=token)
+
+    def test_a_write_with_another_sessions_token_is_refused(self):
+        token = self.led.search("anything", agent="agent-1", session="s2")["token"]
+        with self.assertRaisesRegex(StaleToken, "in session s1"):
+            self.record(token=token)
+
+    def test_an_expired_consumed_token_replays_only_the_original_write(self):
+        token = self.led.search("residual", agent="agent-1", session="s1")["token"]
+        first = self.record(token=token)
+        self.led.close()
+        self.led = Ledger.open(self.path)
+        self.led.token_ttl_seconds = -1
+        self.assertEqual(self.record(token=token), first)
+        with self.assertRaisesRegex(StaleToken, "already used"):
+            self.record(token=token, relevance={"hypothesis": self.hid, "direction": "neutral"})
+        with self.assertRaises(StaleToken):
+            self.record(token=token, session="s2")
+        self.assertEqual(len(self.led.claim_assertions(first)), 1)
+
+    def test_migration_preserves_assertions_and_retires_used_tokens(self):
+        token = self.led.search("residual", agent="agent-1", session="s1")["token"]
+        unused = self.led.search("residual", agent="agent-1", session="s1")["token"]
+        claim = self.record(token=token)
+        before = self.led.claim_assertions(claim)
+        self.led.connection.execute("DROP TABLE record_receipts")
+        self.led.connection.execute("UPDATE schema_migrations SET version = 4 WHERE version = 5")
+        self.led.close()
+
+        self.led = Ledger.open(self.path)
+        self.assertEqual(self.led.claim_assertions(claim), before)
+        with self.assertRaisesRegex(StaleToken, "already used"):
+            self.record(token=token)
+        self.assertEqual(self.record(token=unused), claim)
+        self.assertEqual(len(self.led.claim_assertions(claim)), 2)
 
     def test_a_stale_token_is_refused(self):
         self.led.token_ttl_seconds = -1

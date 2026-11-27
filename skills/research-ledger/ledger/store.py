@@ -42,7 +42,7 @@ SEARCH_SPLIT = re.compile(r"[^a-z0-9.\-]+")
 def search_words(text):
     return {word for word in SEARCH_SPLIT.split(str(text).lower()) if word}
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 #: Written by the database, never by a caller. See docs/adr/0012.
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -87,6 +87,7 @@ APPEND_ONLY = (
     "triage",
     "claim_assertions",
     "artifact_observations",
+    "record_receipts",
 )
 
 
@@ -103,7 +104,7 @@ class LeaseHeld(LedgerError):
 
 
 class StaleToken(LedgerError):
-    """No fresh search of this Agent's stands behind the write."""
+    """The search token cannot authorize this write."""
 
 
 class UnknownForm(LedgerError):
@@ -392,6 +393,12 @@ PROVENANCE_SCHEMA = (
 )
 SCHEMA += "\n".join(statement + ";" for statement in PROVENANCE_SCHEMA)
 
+RECEIPT_SCHEMA = """CREATE TABLE record_receipts (
+    search_token   TEXT NOT NULL PRIMARY KEY REFERENCES searches(token),
+    request_digest TEXT
+)"""
+SCHEMA += RECEIPT_SCHEMA + ";\n"
+
 
 def _append_guards(table):
     return tuple(
@@ -406,6 +413,10 @@ def _append_guards(table):
 #: A store opened at a lower version runs every pending script in order, inside
 #: one transaction, so a half-applied schema cannot survive a crash.
 MIGRATIONS = {
+    5: (RECEIPT_SCHEMA,) + _append_guards("record_receipts") + (
+        """INSERT INTO record_receipts(search_token)
+        SELECT DISTINCT search_token FROM claim_assertions""",
+    ),
     4: PROVENANCE_SCHEMA + _append_guards("claim_assertions") + _append_guards(
         "artifact_observations"
     ) + (
@@ -1003,7 +1014,8 @@ class Ledger(Projections):
         )
 
     def _insert(self, conn, ready: dict, agent: str, session: str) -> None:
-        self._require_token(conn, ready["token"], agent)
+        if not self._consume_search(conn, ready, agent, session):
+            return
         self._refuse_a_quiet_overwrite(conn, ready)
         if conn.execute(
             "SELECT 1 FROM hypotheses WHERE id = ?", (ready["hypothesis"],)
@@ -1107,17 +1119,37 @@ class Ledger(Projections):
                        isolated=isolated)
         return {"claim": claim, "proof": identifier, "run": run}
 
-    def _require_token(self, conn, token: str, agent: str) -> None:
+    def _consume_search(self, conn, ready: dict, agent: str, session: str) -> bool:
+        """Return whether this transaction must write the Claim and provenance."""
+        token = ready["token"]
         window = "%+d seconds" % -self.token_ttl_seconds
         found = conn.execute(
-            "SELECT token FROM searches WHERE token = ? AND made_by = ? "
-            "AND made_at > %s" % SHIFTED,
-            (token, agent, window),
+            "SELECT s.made_at > %s AS fresh, r.search_token AS used, r.request_digest "
+            "FROM searches s LEFT JOIN record_receipts r ON r.search_token = s.token "
+            "WHERE s.token = ? AND s.made_by = ? AND s.session_id = ?" % SHIFTED,
+            (window, token, agent, session),
         ).fetchone()
-        if found is None:
+        if found is None or (found["used"] is None and not found["fresh"]):
             raise StaleToken(
-                "search before you write: %r is not a fresh search by %s" % (token, agent)
+                "search before you write: %r is not a fresh search by %s in session %s"
+                % (token, agent, session)
             )
+        request = [
+            ready["claim"], ready["form"], ready["text"], ready["falsifier"],
+            sorted(ready["names"]), ready.get("restatement"), ready["kind"],
+            ready["proof_body"], ready["horizon"], ready["hypothesis"], ready["direction"],
+        ]
+        encoded = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(encoded).hexdigest()
+        if found["used"] is not None:
+            if found["request_digest"] == digest:
+                return False
+            raise StaleToken("search token %r was already used; search again for a new write" % token)
+        conn.execute(
+            "INSERT INTO record_receipts(search_token, request_digest) VALUES (?, ?)",
+            (token, digest),
+        )
+        return True
 
     def add_phrasing(
         self,

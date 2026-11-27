@@ -19,6 +19,8 @@ Written but not yet run, which is what a batch can do:
 
 Compare inside a group, never across one. A batch writes Claims and runs
 nothing, so setting it against `record + run` would count work it never did.
+Each arm starts with an empty ledger and one search token per Claim.
+Timings exclude search.
 
     python3 bench/write_cost.py --claims 10 --rounds 5
 """
@@ -64,53 +66,54 @@ def claim(index, hypothesis, token, subject):
     }
 
 
-def setup(db):
+def setup(db, count):
     ledger(db, "init")
     hypothesis = ledger(
         db, "hypothesis",
         "--statement", "solver A beats solver B on case C",
         "--falsifier", "solver B finishes case C in less wall time",
     )["hypothesis"]
-    token = ledger(db, "search", "observation")["token"]
-    return hypothesis, token
+    tokens = [ledger(db, "search", f"observation {index} on case C")["token"]
+              for index in range(count)]
+    return hypothesis, tokens
 
 
-def old_way(db, hypothesis, token, count, work):
+def old_way(db, hypothesis, tokens, work):
     start = time.perf_counter()
-    for index in range(count):
+    for index, token in enumerate(tokens):
         path = work / "one.json"
         path.write_text(json.dumps(claim(index, hypothesis, token, "old")))
         written = ledger(db, "record", "--from", str(path))
         ledger(db, "run", "--trusted-local", written["proofs"][0]["id"])
-    return (time.perf_counter() - start) / count * 1000
+    return (time.perf_counter() - start) / len(tokens) * 1000
 
 
-def observed(db, hypothesis, token, count, work):
+def observed(db, hypothesis, tokens, work):
     start = time.perf_counter()
-    for index in range(count):
+    for index, token in enumerate(tokens):
         path = work / "one.json"
         path.write_text(json.dumps(claim(index, hypothesis, token, "observed")))
         ledger(db, "observe", "--trusted-local", "--from", str(path))
-    return (time.perf_counter() - start) / count * 1000
+    return (time.perf_counter() - start) / len(tokens) * 1000
 
 
-def written_only(db, hypothesis, token, count, work):
+def written_only(db, hypothesis, tokens, work):
     start = time.perf_counter()
-    for index in range(count):
+    for index, token in enumerate(tokens):
         path = work / "one.json"
         path.write_text(json.dumps(claim(index, hypothesis, token, "written")))
         ledger(db, "record", "--from", str(path))
-    return (time.perf_counter() - start) / count * 1000
+    return (time.perf_counter() - start) / len(tokens) * 1000
 
 
-def batched(db, hypothesis, token, count, work):
+def batched(db, hypothesis, tokens, work):
     path = work / "many.json"
     path.write_text(
-        json.dumps([claim(index, hypothesis, token, "batched") for index in range(count)])
+        json.dumps([claim(index, hypothesis, token, "batched") for index, token in enumerate(tokens)])
     )
     start = time.perf_counter()
     ledger(db, "record", "--from", str(path))
-    return (time.perf_counter() - start) / count * 1000
+    return (time.perf_counter() - start) / len(tokens) * 1000
 
 
 def main(argv=None):
@@ -127,12 +130,12 @@ def main(argv=None):
     }
     timings = {name: [] for name in arms}
     for _ in range(args.rounds):
-        with tempfile.TemporaryDirectory() as work:
-            work = Path(work)
-            db = work / "bench.db"
-            hypothesis, token = setup(db)
-            for name, arm in arms.items():
-                timings[name].append(arm(db, hypothesis, token, args.claims, work))
+        for name, arm in arms.items():
+            with tempfile.TemporaryDirectory() as work:
+                work = Path(work)
+                db = work / "bench.db"
+                hypothesis, tokens = setup(db, args.claims)
+                timings[name].append(arm(db, hypothesis, tokens, work))
 
     report = {
         "claims_per_round": args.claims,

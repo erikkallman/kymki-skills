@@ -31,7 +31,6 @@ class DossierCase(unittest.TestCase):
             agent="agent-1",
             session="s1",
         )
-        self.token = self.led.search("start", agent="agent-1", session="s1")["token"]
 
     def tearDown(self):
         self.led.close()
@@ -41,8 +40,7 @@ class DossierCase(unittest.TestCase):
               form="prose", restatement=None, proof=None, hypothesis=None):
         proof = proof or {"kind": "execution",
                           "body": {"command": PASSING, "expect": {"exit_code": 0}}}
-        token = self.token if agent == "agent-1" else self.led.search(
-            "start", agent=agent, session="s2")["token"]
+        token = self.led.search(str(body), agent=agent, session="s1")["token"]
         return self.led.record(
             form=form,
             body=body,
@@ -378,7 +376,6 @@ class EntryDoesBoundedWork(DossierCase):
     """
 
     def with_runs(self, count):
-        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
         claims = [
             {"form": "prose",
              "body": "observation %d holds on case C" % index,
@@ -387,7 +384,7 @@ class EntryDoesBoundedWork(DossierCase):
              "proof": {"kind": "execution",
                        "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
              "relevance": {"hypothesis": self.hid, "direction": "supports"},
-             "token": token}
+             "token": self.led.search(f"observation {index}", "agent-1", "s1")["token"]}
             for index in range(count)
         ]
         for claim in self.led.record_many(claims, agent="agent-1", session="s1"):
@@ -424,7 +421,6 @@ class EntryDoesBoundedWork(DossierCase):
 
 class Quantities(DossierCase):
     def spread(self, count):
-        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
         claims = [
             {"form": "quantity",
              "body": {"value": float(index), "unit": "s", "tolerance": 0.01},
@@ -433,7 +429,7 @@ class Quantities(DossierCase):
              "proof": {"kind": "execution",
                        "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
              "relevance": {"hypothesis": self.hid, "direction": "supports"},
-             "token": token,
+             "token": self.led.search(f"Run {index}", "agent-1", "s1")["token"],
              "restatement": "Run %d takes %d seconds." % (index, index)}
             for index in range(count)
         ]
@@ -447,7 +443,6 @@ class Quantities(DossierCase):
         self.assertEqual(pair, {written[0], written[19]})
 
     def test_quantities_that_all_overlap_yield_nothing(self):
-        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
         claims = [
             {"form": "quantity",
              "body": {"value": 4.0 + index * 0.01, "unit": "s", "tolerance": 5.0},
@@ -455,7 +450,8 @@ class Quantities(DossierCase):
              "proof": {"kind": "execution",
                        "body": {"command": [TRUE], "expect": {"exit_code": 0}}},
              "relevance": {"hypothesis": self.hid, "direction": "supports"},
-             "token": token, "restatement": "Run %d takes about 4 seconds." % index}
+             "token": self.led.search(f"Run {index}", "agent-1", "s1")["token"],
+             "restatement": "Run %d takes about 4 seconds." % index}
             for index in range(20)
         ]
         self.led.record_many(claims, agent="agent-1", session="s1")
@@ -464,8 +460,8 @@ class Quantities(DossierCase):
         )
 
     def test_different_units_are_not_compared(self):
-        token = self.led.search("seed", agent="agent-1", session="s1")["token"]
         for value, unit in ((4.1, "s"), (900.0, "ms")):
+            token = self.led.search(f"{value} {unit}", "agent-1", "s1")["token"]
             self.led.record(
                 form="quantity",
                 body={"value": value, "unit": unit, "tolerance": 0.01},

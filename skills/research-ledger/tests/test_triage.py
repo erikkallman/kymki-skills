@@ -174,9 +174,10 @@ class MigrationCase(unittest.TestCase):
         proof = led.proofs_of(claim)[0]["id"]
         seq = led.run(proof, "Ada", "build")["seq"]
         digest = led.add_bytes(b"old artifact", "Ada", "build", made_by_command=["collect"])
+        led.connection.execute("DROP TABLE record_receipts")
         led.connection.execute("DROP TABLE claim_assertions")
         led.connection.execute("DROP TABLE artifact_observations")
-        led.connection.execute("DELETE FROM schema_migrations WHERE version = 4")
+        led.connection.execute("DELETE FROM schema_migrations WHERE version > 3")
         led.connection.execute("INSERT INTO schema_migrations VALUES (3, '2026-01-01')")
         led.close()
 

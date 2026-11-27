@@ -130,9 +130,14 @@ inspection and accurate paginated `list` already ship. The Dossier already
 has a runtime scaling regression test and avoids pairwise contradiction
 search. It still visits relevant Claims, and search scans the store.
 
-- Consume search decisions atomically and bind them to the proposed Claim
-  and session. Keep an idempotent retry path and support distinct decisions
-  in an atomic multi-Claim write.
+- Schema 5 consumes each search token in the same transaction as its Claim
+  write. A token belongs to the Agent and session that searched. The same
+  request can recover the Claim ID after the token expires. A different
+  write needs its own token. On upgrade, the ledger marks previously used
+  tokens as spent and preserves their Claim assertions. Use a fresh search
+  for subsequent writes. Claims, Proofs and Runs keep their existing IDs.
+  The receipt covers Claim writes. An approved `observe` call can still
+  launch a new Run when repeated.
 - Use pilot logs to decide if a guided entry command is worth adding. If
   repeated subprocess starts dominate, measure a local long-lived JSONL
   process against the current CLI. Commit each completed probe durably and

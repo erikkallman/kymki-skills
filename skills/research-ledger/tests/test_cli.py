@@ -185,7 +185,7 @@ class ObserveThroughTheCli(CliCase):
 
 
 class BatchThroughTheCli(CliCase):
-    def claims(self, hypothesis, token, count=3, spoil=None):
+    def claims(self, hypothesis, count=3, spoil=None):
         made = []
         for index in range(count):
             claim = {
@@ -197,7 +197,7 @@ class BatchThroughTheCli(CliCase):
                 "direction": "supports",
                 "proof_kind": "execution",
                 "proof_body": {"command": ["true"], "expect": {"exit_code": 0}},
-                "token": token,
+                "token": self.ledger("search", f"observation number {index}")["token"],
             }
             made.append(claim)
         if spoil is not None:
@@ -210,23 +210,21 @@ class BatchThroughTheCli(CliCase):
         return str(path)
 
     def test_a_list_writes_every_claim(self):
-        hypothesis = self.hypothesis()
-        token = self.ledger("search", "observation")["token"]
-        answer = self.ledger("record", "--from", self.write(self.claims(hypothesis, token)))
+        path = self.write(self.claims(self.hypothesis()))
+        answer = self.ledger("record", "--from", path)
         self.assertEqual(len(answer["claims"]), 3)
+        replay = self.ledger("record", "--from", path)
+        self.assertEqual(replay, answer)
+        self.assertEqual(len(self.ledger("show", answer["claims"][0])["assertions"]), 1)
 
     def test_one_bad_claim_writes_nothing(self):
-        hypothesis = self.hypothesis()
-        token = self.ledger("search", "observation")["token"]
-        path = self.write(self.claims(hypothesis, token, spoil=1))
+        path = self.write(self.claims(self.hypothesis(), spoil=1))
         self.ledger("record", "--from", path, expect=2)
         self.assertEqual(self.ledger("list")["hypotheses"][0]["supports"], 0)
 
     def test_a_single_claim_object_still_works(self):
-        hypothesis = self.hypothesis()
-        token = self.ledger("search", "observation")["token"]
-        answer = self.ledger("record", "--from",
-                             self.write(self.claims(hypothesis, token, count=1)[0]))
+        path = self.write(self.claims(self.hypothesis(), count=1)[0])
+        answer = self.ledger("record", "--from", path)
         self.assertTrue(answer["claim"].startswith("c_"))
 
 
