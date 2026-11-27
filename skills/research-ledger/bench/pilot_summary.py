@@ -12,11 +12,13 @@ def total(stages, key):
 
 def summarize(trial):
     stages = trial["stages"]
+    grade = trial["grade"] or {}
     return {
         "fixture": trial["fixture"],
         "arm": trial["arm"],
-        "score": trial["grade"]["score"],
-        "critical_failures": trial["grade"]["critical"],
+        "score": grade.get("score"),
+        "critical_failures": grade.get("critical"),
+        "block_outcome": trial.get("block_outcome", "completed"),
         "seconds": round(sum(stage["seconds"] for stage in stages.values()), 1),
         "tool_calls": total(stages.values(), "tool_calls"),
         "input_tokens": total(stages.values(), "input_tokens"),

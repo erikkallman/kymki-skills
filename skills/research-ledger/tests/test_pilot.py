@@ -78,6 +78,7 @@ class Pilot(unittest.TestCase):
         self.assertEqual(summary["tool_calls"], 6)
         self.assertIsNone(summary["input_tokens"])
         self.assertIsNone(summary["output_tokens"])
+
     def test_codex_telemetry_keeps_interrupted_usage_missing(self):
         events = [
             {"type": "thread.started"},
@@ -97,6 +98,27 @@ class Pilot(unittest.TestCase):
             complete = codex_telemetry(path)
             self.assertEqual(complete["input_tokens"], 40)
             self.assertEqual(complete["output_tokens"], 5)
+
+    def test_quota_fault_invalidates_the_block_without_launching_more_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "pilot"
+            command = [
+                sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver",
+                "--fixture", "pipeline", "--seed", "4825", "--output", str(output),
+                "--timeout", "8", "--", sys.executable, str(Path(__file__).resolve()),
+                "--fake-quota",
+            ]
+            result = subprocess.run(command, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"rerun the entire affected block", result.stderr)
+            trials = json.loads((output / "results.json").read_text())
+            self.assertEqual([row["arm"] for row in trials], ["cold", "notes"])
+            self.assertTrue(all(row["block_outcome"] == "provider_unavailable" for row in trials))
+            self.assertTrue(all(summarize(row)["score"] is None for row in trials))
+            self.assertEqual(list(trials[1]["stages"]), ["build"])
+            self.assertEqual(trials[1]["stages"]["build"]["outcome"], "provider_unavailable")
+            self.assertFalse((output / "pipeline").exists())
+
     def test_interruption_copy_and_revision_for_each_arm(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "pilot"
@@ -132,7 +154,11 @@ class Pilot(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--fake-driver"]:
+    if sys.argv[1:] == ["--fake-quota"] and Path.cwd().parent.name == "notes":
+        print(json.dumps({"type": "thread.started"}))
+        print(json.dumps({"type": "turn.failed", "error": {"message": "usage limit reached"}}))
+        sys.exit(1)
+    if sys.argv[1:] in (["--fake-driver"], ["--fake-quota"]):
         fake_driver()
     else:
         unittest.main()

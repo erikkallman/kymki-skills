@@ -191,6 +191,10 @@ the JSONL log if the adapter supplies no telemetry file. An interrupted
 turn can have tool counts with missing token counts. Such a run can check
 the protocol. It cannot establish an end-to-end token cost.
 
+On a provider usage-limit or rate-limit failure, the launcher keeps the
+stage logs, marks the partial block ungraded, and stops before starting
+another session. Retry all arms for that fixture after provider recovery.
+
 Run `python3 bench/pilot_summary.py PATH_TO_RESULTS_JSON` to see per-arm
 scores, elapsed time and tool counts. Add `--require-complete-usage` before
 using the results for a token-cost decision. The command exits nonzero if

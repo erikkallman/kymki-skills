@@ -120,6 +120,8 @@ def session(command, work, record, stage, text, timeout):
     metadata = read_json(work / "telemetry.json")
     if metadata is None:
         metadata = codex_telemetry(record / "stdout.log")
+    if outcome == "failed" and (metadata or {}).get("provider_error"):
+        outcome = "provider_unavailable"
     return {
         "outcome": outcome,
         "exit_code": process.returncode,
@@ -144,6 +146,7 @@ def codex_telemetry(path):
     usage = []
     tool_items = set()
     recognized = False
+    provider_error = None
     with path.open(encoding="utf-8", errors="replace") as log:
         for line in log:
             try:
@@ -157,6 +160,11 @@ def codex_telemetry(path):
                 recognized = True
             if kind == "turn.completed" and isinstance(event.get("usage"), dict):
                 usage.append(event["usage"])
+            if kind == "turn.failed":
+                error = event.get("error")
+                message = str(error.get("message", "") if isinstance(error, dict) else "").lower()
+                if any(term in message for term in ("usage limit", "rate limit", "too many requests")):
+                    provider_error = "rate_or_usage_limit"
             if kind in ("item.started", "item.completed"):
                 item = event.get("item")
                 if isinstance(item, dict) and item.get("type") in (
@@ -174,6 +182,7 @@ def codex_telemetry(path):
         "output_tokens": sum(row["output_tokens"] for row in usage)
         if usage and all(type(row.get("output_tokens")) is int for row in usage) else None,
         "completed_turns": len(usage),
+        "provider_error": provider_error,
     }
 
 
@@ -190,6 +199,8 @@ def run_trial(output, fixture, arm, command, timeout):
         dump(record / "result.json", stages[stage])
         # A fresh workspace at the same path keeps persisted Proof paths valid.
         previous = work.rename(record / "workspace")
+        if stages[stage]["outcome"] == "provider_unavailable":
+            break
     report = read_json(previous / "answer.json")
     dump(trial / "answer.json", report)
     return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
@@ -210,15 +221,25 @@ def run(output, selected, command, seed, timeout):
         "python": sys.version, "schedule": schedule,
     }
     dump(output / "manifest.json", manifest)
-    trials = [
-        run_trial(output, fixture, arm, command, timeout)
-        for fixture, arms in zip(selected, schedule)
-        for arm in arms
-    ]
-    for trial in trials:
-        fixture = next(item for item in selected if item["id"] == trial["fixture"])
-        trial["grade"] = grade(trial["report"], fixture["key"], fixture["sources"])
-    dump(output / "results.json", trials)
+    trials = []
+    for fixture, arms in zip(selected, schedule):
+        block = []
+        invalid = False
+        for arm in arms:
+            trial = run_trial(output, fixture, arm, command, timeout)
+            block.append(trial)
+            if any(stage["outcome"] == "provider_unavailable" for stage in trial["stages"].values()):
+                invalid = True
+                break
+        for trial in block:
+            trial["grade"] = None if invalid else grade(
+                trial["report"], fixture["key"], fixture["sources"],
+            )
+            trial["block_outcome"] = "provider_unavailable" if invalid else "completed"
+        trials.extend(block)
+        dump(output / "results.json", trials)
+        if invalid:
+            break
     return trials
 
 
@@ -238,8 +259,12 @@ def main():
     if executable is None:
         parser.error("driver executable is unavailable")
     command[0] = os.path.abspath(executable)
-    run(args.output.resolve(), [available[name] for name in dict.fromkeys(args.fixture or available)],
-        command, args.seed, args.timeout)
+    trials = run(
+        args.output.resolve(), [available[name] for name in dict.fromkeys(args.fixture or available)],
+        command, args.seed, args.timeout,
+    )
+    if any(trial["block_outcome"] == "provider_unavailable" for trial in trials):
+        parser.exit(1, "provider limit interrupted the pilot; rerun the entire affected block\n")
 
 
 if __name__ == "__main__":
