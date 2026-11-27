@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from pilot_grade import FIXTURES_PATH, fixtures, grade
+from pilot_grade import FIXTURES_PATH, grade, parse_fixtures, select_fixtures
 
 
 HERE = Path(__file__).resolve().parent
@@ -214,7 +214,7 @@ def run_trial(output, fixture, arm, command, timeout):
     return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
 
 
-def run(output, selected, command, seed, timeout):
+def run(output, selected, command, seed, timeout, fixture_data):
     order = list(ARMS)
     random.Random(seed).shuffle(order)
     schedule = [order[index % len(order):] + order[:index % len(order)]
@@ -222,7 +222,7 @@ def run(output, selected, command, seed, timeout):
     output.mkdir(mode=0o700)
     manifest = {
         "fixtures": [item["id"] for item in selected],
-        "fixtures_sha256": hashlib.sha256(FIXTURES_PATH.read_bytes()).hexdigest(),
+        "fixtures_sha256": hashlib.sha256(fixture_data).hexdigest(),
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty_diff": subprocess.check_output(["git", "diff", "HEAD", "--", "."], cwd=ROOT, text=True),
         "driver": command, "seed": seed, "timeout_seconds": timeout,
@@ -252,10 +252,10 @@ def run(output, selected, command, seed, timeout):
 
 
 def main():
-    available = fixtures()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="directory that does not exist")
-    parser.add_argument("--fixture", choices=available, action="append")
+    parser.add_argument("--fixtures-file", type=Path, default=FIXTURES_PATH)
+    parser.add_argument("--fixture", action="append")
     parser.add_argument("--seed", type=int, default=4818)
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("driver", nargs=argparse.REMAINDER)
@@ -267,9 +267,14 @@ def main():
     if executable is None:
         parser.error("driver executable is unavailable")
     command[0] = os.path.abspath(executable)
+    try:
+        fixture_data = args.fixtures_file.read_bytes()
+        available = parse_fixtures(fixture_data)
+    except (OSError, ValueError) as error:
+        parser.error(f"cannot load fixtures: {error}")
+    selected = select_fixtures(parser, available, args.fixture)
     trials = run(
-        args.output.resolve(), [available[name] for name in dict.fromkeys(args.fixture or available)],
-        command, args.seed, args.timeout,
+        args.output.resolve(), selected, command, args.seed, args.timeout, fixture_data,
     )
     if any(trial["block_outcome"] == "provider_unavailable" for trial in trials):
         parser.exit(1, "provider limit interrupted the pilot; rerun the entire affected block\n")

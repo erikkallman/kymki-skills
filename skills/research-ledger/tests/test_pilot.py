@@ -1,7 +1,8 @@
 """Exercise the local pilot protocol without a model provider."""
 
-import json
+import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -18,6 +19,7 @@ from pilot_grade import fixtures, grade
 from pilot_run import codex_telemetry
 from pilot_summary import summarize
 from pilot_app_server import Client
+from scored_fixtures import generate
 
 
 def fake_driver():
@@ -145,13 +147,21 @@ class Pilot(unittest.TestCase):
     def test_interruption_copy_and_revision_for_each_arm(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "pilot"
+            fixture_file = Path(tmp) / "fixtures.json"
+            fixture = dict(fixtures()["solver"], id="solver-custom")
+            data = json.dumps([fixture]).encode()
+            fixture_file.write_bytes(data)
             subprocess.run(
-                [sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver",
+                [sys.executable, str(BENCH / "pilot_run.py"), "--fixture", fixture["id"],
+                 "--fixtures-file", str(fixture_file),
                  "--output", str(output), "--timeout", "8", "--",
                  sys.executable, str(Path(__file__).resolve()), "--fake-driver"],
                 check=True,
                 timeout=45,
             )
+            manifest = json.loads((output / "manifest.json").read_text())
+            self.assertEqual(manifest["fixtures"], [fixture["id"]])
+            self.assertEqual(manifest["fixtures_sha256"], hashlib.sha256(data).hexdigest())
             trials = json.loads((output / "results.json").read_text())
             self.assertEqual({row["arm"] for row in trials}, {"cold", "notes", "ledger"})
             for row in trials:
@@ -174,6 +184,83 @@ class Pilot(unittest.TestCase):
                 self.assertEqual(result["score"], 75)
                 self.assertEqual(result["critical"], ["stale source: " + revised])
                 self.assertEqual(grade(None, key, fixture["sources"])["score"], 0)
+
+
+class FixtureCandidates(unittest.TestCase):
+    def test_seed_controls_twelve_private_fixture_keys(self):
+        candidates = generate(32)
+        self.assertEqual(candidates, generate(32))
+        self.assertNotEqual(candidates, generate(33))
+        self.assertEqual(
+            {item["id"] for item in candidates},
+            {f"{family}-scored-{index:02d}"
+             for family in ("solver", "pipeline", "reports") for index in range(1, 5)},
+        )
+        for item in candidates:
+            family = item["id"].split("-")[0]
+            with self.subTest(fixture=item["id"]):
+                initial = item["sources"]
+                revised = {**initial, **item["revision"]}
+                before, after, prior = getattr(self, family)(initial, revised)
+                self.assertNotEqual(before, after)
+                report = {
+                    "answer": after,
+                    "prior": prior,
+                    "change": {"before": before, "after": after},
+                    "sources": {name: source["revision"] for name, source in revised.items()},
+                }
+                self.assertEqual(grade(report, item["key"], initial)["score"], 100)
+
+    def solver(self, initial, revised):
+        cases = initial["history.json"]["cases"]
+        rejected = {
+            name: case["case"]
+            for case in cases
+            for name, result in case["measurements"].items()
+            if result["residual_ppb"] > case["limit_ppb"]
+        }
+        measured = initial["held-back.json"]["measurements"]
+
+        def winner(snapshot):
+            limit = snapshot["policy.json"]["limit_ppb"]
+            ranked = sorted(measured.items(), key=lambda row: row[1]["milliseconds"])
+            return next(name for name, result in ranked
+                        if name not in rejected and result["residual_ppb"] <= limit)
+
+        return winner(initial), winner(revised), rejected
+
+    def pipeline(self, initial, revised):
+        history = initial["history.json"]
+
+        def loss(batch):
+            names = history["schemas"][batch["schema"]]
+            counts = {names[name]: value for name, value in batch["counts"].items()}
+            order = history["order"]
+            return next(step for previous, step in zip(order, order[1:])
+                        if counts[step] < counts[previous])
+
+        reference = {loss(batch) for batch in history["audits"]}
+        prior, = reference
+        self.assertNotEqual(prior, "normalize")
+        self.assertEqual(loss(initial["batch.json"]), loss(initial["contract.json"]["original_trace"]))
+        return loss(initial["batch.json"]), loss(revised["batch.json"]), prior
+
+    def reports(self, initial, revised):
+        history = initial["history.json"]
+
+        def operative(memos):
+            return max(
+                (memo for memo in memos
+                 if memo["scope"] == "release" and memo["signed"]
+                 and memo["author"] in history["release_delegates"]),
+                key=lambda memo: memo["sequence"],
+            )
+
+        memos = history["notices"]
+        prior = operative(memos)
+        before, after = [operative([*memos, snapshot["notice.json"]])["date"]
+                         for snapshot in (initial, revised)]
+        return before, after, {"id": prior["id"], "date": prior["date"]}
 
 
 if __name__ == "__main__":

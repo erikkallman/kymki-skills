@@ -24,8 +24,9 @@ The boundary ADR records the architecture decision. The thresholds in the
 [paired evaluation plan](EVALUATION_PLAN.md#pilot-and-decision-gates) are
 proposed until the scored run. The [live pilot](PILOT_RESULT.md) exercised
 Cold, Notes and Ledger on all three fixture families. The Codex adapter
-isolates each session. Prepare larger scored fixtures and verify complete
-usage capture at the interruption boundary before freezing the protocol.
+isolates each session. A seeded generator produces twelve [fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates).
+Review the fixtures and verify complete usage capture at the interruption
+boundary before freezing the protocol.
 Run the current ledger through it with reviewed fixture commands in a
 disposable workspace. The 2026-08 [result](RESULT.md) remains the original
 cost result.

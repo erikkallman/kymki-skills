@@ -208,6 +208,33 @@ any stage lacks token counts.
 
 Review the [live pilot results](PILOT_RESULT.md) before freezing the scored
 protocol.
+
+## Prepare scored fixture candidates
+
+The [fixture generator](bench/scored_fixtures.py) creates four candidates per
+family. Each has 48 historical cases, an original source snapshot, one
+revised source and a private grading key. Solver selection depends on the
+historical limits and the new policy. Pipeline diagnosis depends on the
+historical dictionary and the original trace. Report reconciliation depends
+on the historical register and its authority rule. Each has a tempting
+alternative that the historical evidence rules out.
+
+Generate a review copy in a private directory from the ledger skill directory:
+
+```bash
+fixture_parent=$(mktemp -d)
+python3 bench/scored_fixtures.py --seed 42 --output "$fixture_parent/candidates.json"
+```
+
+Use the example seed to check the protocol. Choose a separate seed for the
+scored fixtures and keep those fixtures and keys out of tuning. Review the
+resulting questions and source dependencies before freezing the seed,
+generator revision and fixture hash. Keep the fixture file outside the agent
+workspace. The pilot launcher and standalone grader accept it through
+`--fixtures-file`. The launcher records the hash of the exact bytes it
+loaded. Use these commands for protocol checks until the instrumentation and
+scoring gates are in place.
+
 The [implementation plan](IMPLEMENTATION_PLAN.md) defines the decisions that
 follow. The original [experiment](EXPERIMENT.md) and [result](RESULT.md)
 remain the record of the first trial.
