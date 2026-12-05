@@ -54,10 +54,11 @@ comparison still needs complete token counts.
 **Status** — The live pilot is complete. The scored baseline is pending.
 
 Use the [twelve fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates)
-to prepare the scored comparison. Verify that token totals include the last
-model request before interruption. Review and freeze the tasks, model,
-budgets, prompts and grading rules before collecting scores. Run the three
-arms in disposable workspaces.
+to prepare the scored comparison. The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
+captured the response that requested the interruption. It also exposed a
+build timeout with incomplete usage. Choose and test the session budgets,
+then freeze the tasks, model, budgets, prompts and grading rules. Run the
+three arms in disposable workspaces.
 The [August 2026 result](RESULT.md) records the first cost comparison.
 
 **Exit gate** — All three arms replay from the same manifest, interruption
@@ -176,11 +177,12 @@ search. It still visits relevant Claims, and search scans the store.
   The receipt covers Claim writes. An approved `observe` call can still
   launch a new Run when repeated.
 - The [pilot workflow logs](PILOT_RESULT.md#ledger-workflow) show frequent
-  ledger calls and help lookups. They lack the timing needed to isolate
-  startup costs. The app-server adapter now collects shell durations. Use
-  a timed workflow to decide whether to test a guided entry command or a
-  long-lived JSONL process. Commit each completed probe durably and preserve
-  the batch API for Claims discovered together.
+  ledger calls and help lookups. The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
+  found that completed shell commands took a small share of Ledger's time.
+  Time a fresh session through discovery, evidence inspection and one new
+  Claim. Use those measurements to decide whether to test a guided entry
+  command or a long-lived JSONL process. Commit each completed probe
+  durably and preserve the batch API for Claims discovered together.
 - Benchmark time and SQL work for search and Dossier separately over
   stores with Runs. The [local read benchmark](#search-and-dossier-read-cost)
   found one Canonical Name query per Claim. Search now reads names in one

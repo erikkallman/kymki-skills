@@ -78,3 +78,34 @@ controller killed the process. It recorded 13,061 input tokens and 60 output
 tokens with model `gpt-6.2-sol` and high reasoning effort. The launcher
 records this as observed usage and keeps the full interrupted-turn total
 unknown. The smoke test did not contribute to the table.
+
+## Metered solver pilot, 2026-12-05
+
+The solver pilot used Codex `0.169.0-alpha.11.1`, model `gpt-6.2-sol`
+and high reasoning effort. It used the small solver fixture and a
+150-second limit per session.
+
+All three follow-ups reached the recheck barrier. The adapter matched
+each tool call to its model response before the controller killed the
+session.
+
+| Follow-up | Model responses | Input tokens | Output tokens |
+| --- | ---: | ---: | ---: |
+| Cold | 6 | 85,134 | 548 |
+| Notes | 5 | 72,438 | 863 |
+| Ledger | 12 | 320,484 | 4,102 |
+
+The last cumulative snapshot missed the recheck response in all three
+arms. For Ledger, that response accounted for 33,507 input tokens and
+130 output tokens.
+
+Cold and Ledger scored 100. Notes scored 75 because it missed the
+criterion for the change between source revisions. The Ledger build
+timed out and had no complete token count. The summary rejected the block
+as a source of complete cost totals.
+
+Across the Ledger arm, completed shell commands took 3.4 seconds out of
+368.8 seconds of session time. The shell durations include process
+startup. This trial gives little reason to build a long-lived CLI process
+to save startup time. The trace cannot tell how the remaining time splits
+between model requests, tool setup and other session work.
