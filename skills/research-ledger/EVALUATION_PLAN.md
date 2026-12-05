@@ -201,6 +201,21 @@ durations for completed commands when each one has a timing. A command in
 progress at interruption is outside this total. Commands can overlap, so
 the total measures command time and can exceed the session's wall time.
 
+For a metered interruption, add `--metered-interrupt` to the launcher and
+use the Codex adapter with `--app-server`. The follow-up session still runs
+`probe.py inspect`. It calls `ledger_fixture.recheck` as its next probe
+after saving its findings. The adapter holds that tool request open so the
+agent receives no result. The resume session still runs `probe.py recheck`
+against the revised source.
+
+The adapter uses the experimental Codex app-server response events. It
+matches the recheck request's call ID to the model's tool call and waits
+for the response that contains it. It writes one usage record per response
+to `barrier-usage.json` outside the agent workspace. The launcher then kills
+the process group. If usage is missing, a call ID differs, or the app-server
+reports an error or retry, the adapter leaves interrupted usage incomplete.
+Pin the Codex version and verify this path before using a new version.
+
 On a provider usage-limit or rate-limit failure, the launcher keeps the
 stage logs, marks the partial block ungraded, and stops before starting
 another session. Retry all arms for that fixture after provider recovery.

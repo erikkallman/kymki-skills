@@ -65,8 +65,11 @@ def main():
     args = parser.parse_args()
     work = Path.cwd().resolve()
     stage = os.environ.get("LEDGER_PILOT_STAGE")
+    meter_path = os.environ.get("LEDGER_PILOT_METER_RECEIPT")
     if stage not in ("build", "interrupt", "resume") or not (work / "probe.py").is_file():
         parser.error("run this adapter from a prepared pilot workspace")
+    if meter_path and (not args.app_server or stage != "interrupt"):
+        parser.error("metered interruption requires the app-server adapter")
     config = overrides(work, stage)
     try:
         verify_boundary(args.codex, work, config)
@@ -77,6 +80,7 @@ def main():
             return pilot_app_server.run(
                 args.codex, work, config, args.model,
                 "" if args.check_only else sys.stdin.read(), check_only=args.check_only,
+                meter_path=Path(meter_path) if meter_path else None,
             )
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             sys.exit(f"pilot app-server failed: {error}")

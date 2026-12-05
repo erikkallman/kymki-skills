@@ -16,9 +16,9 @@ BENCH = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(BENCH))
 
 from pilot_grade import fixtures, grade
-from pilot_run import codex_telemetry
+from pilot_run import codex_telemetry, session
 from pilot_summary import summarize
-from pilot_app_server import Client
+from pilot_app_server import BarrierMeter, Client
 from scored_fixtures import generate
 
 
@@ -66,6 +66,88 @@ def fake_driver():
 
 
 class Pilot(unittest.TestCase):
+    def test_controller_uses_private_receipt_for_metered_interrupt(self):
+        adapter = """
+import json, os, signal
+from pathlib import Path
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+emit({"type": "thread.started"})
+emit({"type": "usage.updated", "usage": {"input_tokens": 15, "output_tokens": 3}})
+Path(".inspect-produced").touch()
+Path("telemetry.json").write_text('{"input_tokens": 500, "output_tokens": 500}')
+receipt = Path(os.environ["LEDGER_PILOT_METER_RECEIPT"])
+temp = receipt.with_suffix(".tmp")
+temp.write_text(json.dumps({"responses": {
+    "first": {"input_tokens": 15, "output_tokens": 3},
+    "final": {"input_tokens": 20, "output_tokens": 4},
+}}))
+temp.replace(receipt)
+signal.pause()
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            work.mkdir()
+            result = session([sys.executable, "-c", adapter], work, Path(tmp) / "record",
+                             "interrupt", "", 5, metered_interrupt=True)
+            self.assertEqual(result["outcome"], "interrupted")
+            self.assertEqual(result["telemetry"]["observed_usage"]["input_tokens"], 15)
+            self.assertEqual(result["telemetry"]["input_tokens"], 35)
+            self.assertEqual(result["telemetry"]["output_tokens"], 7)
+            self.assertEqual(result["telemetry"]["usage_source"], "metered_barrier")
+
+    def test_meter_waits_for_matching_tool_request_and_response(self):
+        ids = {"threadId": "thread", "turnId": "turn"}
+        tool = {"namespace": "ledger_fixture"}
+        completion = ("rawResponse/completed", {**ids, "responseId": "recheck-response",
+                                               "usage": {"inputTokens": 40, "outputTokens": 5}})
+        request = ("item/tool/call", {**ids, **tool, "callId": "recheck",
+                                      "tool": "recheck", "arguments": {}})
+        for last_two in ([request, completion], [completion, request]):
+            with self.subTest(first=last_two[0][0]), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "barrier-usage.json"
+                meter = BarrierMeter(path, "thread")
+                meter.observe("rawResponse/completed", {
+                    **ids, "responseId": "build-context",
+                    "usage": {"inputTokens": 35, "outputTokens": 4},
+                })
+                meter.observe("rawResponseItem/completed", {
+                    **ids, "item": {**tool, "type": "function_call", "name": "recheck", "call_id": "recheck"},
+                })
+                self.assertEqual(meter.observe(*last_two[0]), last_two[0] == request)
+                self.assertFalse(path.exists())
+                self.assertEqual(meter.observe(*last_two[1]), last_two[1] == request)
+                receipt = json.loads(path.read_text())
+                self.assertEqual(receipt["response_id"], "recheck-response")
+                self.assertEqual(receipt["responses"], {
+                    "build-context": {"input_tokens": 35, "output_tokens": 4},
+                    "recheck-response": {"input_tokens": 40, "output_tokens": 5},
+                })
+
+    def test_meter_refuses_faulted_or_mismatched_response(self):
+        ids = {"threadId": "thread", "turnId": "turn"}
+        for faulted in (True, False):
+            with self.subTest(faulted=faulted), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "barrier-usage.json"
+                meter = BarrierMeter(path, "thread")
+                if faulted:
+                    meter.observe("error", {"willRetry": True})
+                meter.observe("rawResponseItem/completed", {
+                    **ids, "item": {"namespace": "ledger_fixture", "type": "function_call",
+                                    "name": "recheck", "call_id": "expected"},
+                })
+                meter.observe("item/tool/call", {
+                    **ids, "namespace": "ledger_fixture", "tool": "recheck",
+                    "arguments": {}, "callId": "expected" if faulted else "unexpected",
+                })
+                with self.assertRaisesRegex(RuntimeError, "cannot match complete usage"):
+                    meter.observe("rawResponse/completed", {
+                        **ids, "responseId": "response", "usage": {"inputTokens": 40, "outputTokens": 5},
+                    })
+                self.assertFalse(path.exists())
+
     def test_summary_requires_all_stages_for_total_usage(self):
         trial = {
             "fixture": "solver", "arm": "notes", "grade": {"score": 100, "critical": []},

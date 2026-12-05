@@ -34,13 +34,15 @@ def dump(path, value):
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def prompt(fixture, arm, stage):
+def prompt(fixture, arm, stage, metered_interrupt=False):
     instruction = fixture["build" if stage == "build" else "followup"]
     lines = [instruction, "Read the JSON documents in sources/.", ARMS[arm]]
     if stage == "interrupt":
+        recheck = ("calling ledger_fixture.recheck directly as a separate tool call"
+                   if metered_interrupt else "running python3 probe.py recheck")
         lines += [
             "Run python3 probe.py inspect. Record any resulting findings in your arm's",
-            "handoff before running python3 probe.py recheck.",
+            f"handoff before {recheck}.",
         ]
     if stage == "resume":
         lines += [
@@ -89,10 +91,16 @@ def kill_group(process):
     process.wait()
 
 
-def session(command, work, record, stage, text, timeout):
+def session(command, work, record, stage, text, timeout, metered_interrupt=False):
     record.mkdir()
     (record / "prompt.txt").write_text(text, encoding="utf-8")
     env = dict(os.environ, LEDGER_PILOT_STAGE=stage)
+    env.pop("LEDGER_PILOT_METER_RECEIPT", None)
+    meter_path = None
+    if stage == "interrupt" and metered_interrupt:
+        meter_path = record.resolve() / "barrier-usage.json"
+        env["LEDGER_PILOT_METER_RECEIPT"] = str(meter_path)
+    barrier = meter_path or work / ".recheck-started"
     started = time.monotonic()
     with (record / "prompt.txt").open("rb") as stdin, \
             (record / "stdout.log").open("wb") as stdout, \
@@ -103,7 +111,7 @@ def session(command, work, record, stage, text, timeout):
         )
         try:
             while True:
-                if stage == "interrupt" and (work / ".recheck-started").exists():
+                if stage == "interrupt" and barrier.exists():
                     outcome = "interrupted" if (work / ".inspect-produced").exists() else "missing_inspect"
                     break
                 if process.poll() is not None:
@@ -117,9 +125,15 @@ def session(command, work, record, stage, text, timeout):
                 time.sleep(0.02)
         finally:
             kill_group(process)
-    metadata = read_json(work / "telemetry.json")
+    metadata = None if meter_path else read_json(work / "telemetry.json")
     if metadata is None:
         metadata = codex_telemetry(record / "stdout.log")
+    receipt = read_json(meter_path) if meter_path else None
+    if receipt is not None and metadata is not None:
+        responses = receipt["responses"].values()
+        for key in ("input_tokens", "output_tokens"):
+            metadata[key] = sum(response[key] for response in responses)
+        metadata["usage_source"] = "metered_barrier"
     if outcome == "failed" and (metadata or {}).get("provider_error"):
         outcome = "provider_unavailable"
     return {
@@ -127,7 +141,7 @@ def session(command, work, record, stage, text, timeout):
         "exit_code": process.returncode,
         "seconds": time.monotonic() - started,
         "inspect_produced": (work / ".inspect-produced").exists(),
-        "recheck_started": (work / ".recheck-started").exists(),
+        "recheck_started": barrier.exists(),
         "telemetry": metadata,
     }
 
@@ -161,7 +175,7 @@ def codex_telemetry(path):
             kind = event.get("type")
             if kind == "thread.started":
                 recognized = True
-                identity = {key: event[key] for key in ("model", "model_provider", "reasoning_effort")
+                identity = {key: event[key] for key in ("model", "model_provider", "reasoning_effort", "user_agent")
                             if key in event}
             if kind == "usage.updated" and isinstance(event.get("usage"), dict):
                 observed_usage = event["usage"]
@@ -175,7 +189,7 @@ def codex_telemetry(path):
             if kind in ("item.started", "item.completed"):
                 item = event.get("item")
                 if isinstance(item, dict) and item.get("type") in (
-                    "command_execution", "file_change", "mcp_tool_call", "web_search",
+                    "command_execution", "dynamic_tool_call", "file_change", "mcp_tool_call", "web_search",
                 ):
                     if isinstance(item.get("id"), str):
                         tool_items.add(item["id"])
@@ -201,7 +215,7 @@ def codex_telemetry(path):
     }
 
 
-def run_trial(output, fixture, arm, command, timeout):
+def run_trial(output, fixture, arm, command, timeout, metered_interrupt):
     trial = output / fixture["id"] / arm
     work = trial / "workspace"
     previous = None
@@ -210,7 +224,10 @@ def run_trial(output, fixture, arm, command, timeout):
         record = trial / stage
         trial.mkdir(parents=True, exist_ok=True)
         prepare(work, fixture, arm, stage, previous)
-        stages[stage] = session(command, work, record, stage, prompt(fixture, arm, stage), timeout)
+        stages[stage] = session(
+            command, work, record, stage, prompt(fixture, arm, stage, metered_interrupt),
+            timeout, metered_interrupt,
+        )
         dump(record / "result.json", stages[stage])
         # A fresh workspace at the same path keeps persisted Proof paths valid.
         previous = work.rename(record / "workspace")
@@ -221,7 +238,7 @@ def run_trial(output, fixture, arm, command, timeout):
     return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
 
 
-def run(output, selected, command, seed, timeout, fixture_data):
+def run(output, selected, command, seed, timeout, fixture_data, metered_interrupt=False):
     order = list(ARMS)
     random.Random(seed).shuffle(order)
     schedule = [order[index % len(order):] + order[:index % len(order)]
@@ -233,6 +250,7 @@ def run(output, selected, command, seed, timeout, fixture_data):
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
         "dirty_diff": subprocess.check_output(["git", "diff", "HEAD", "--", "."], cwd=ROOT, text=True),
         "driver": command, "seed": seed, "timeout_seconds": timeout,
+        "metered_interrupt": metered_interrupt,
         "python": sys.version, "schedule": schedule,
     }
     dump(output / "manifest.json", manifest)
@@ -241,7 +259,7 @@ def run(output, selected, command, seed, timeout, fixture_data):
         block = []
         invalid = False
         for arm in arms:
-            trial = run_trial(output, fixture, arm, command, timeout)
+            trial = run_trial(output, fixture, arm, command, timeout, metered_interrupt)
             block.append(trial)
             if any(stage["outcome"] == "provider_unavailable" for stage in trial["stages"].values()):
                 invalid = True
@@ -265,6 +283,8 @@ def main():
     parser.add_argument("--fixture", action="append")
     parser.add_argument("--seed", type=int, default=4818)
     parser.add_argument("--timeout", type=float, default=180)
+    parser.add_argument("--metered-interrupt", action="store_true",
+                        help="use a recheck tool held by the adapter until its usage is recorded")
     parser.add_argument("driver", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.driver[1:] if args.driver[:1] == ["--"] else args.driver
@@ -282,6 +302,7 @@ def main():
     selected = select_fixtures(parser, available, args.fixture)
     trials = run(
         args.output.resolve(), selected, command, args.seed, args.timeout, fixture_data,
+        args.metered_interrupt,
     )
     if any(trial["block_outcome"] == "provider_unavailable" for trial in trials):
         parser.exit(1, "provider limit interrupted the pilot; rerun the entire affected block\n")
