@@ -18,18 +18,47 @@ keeps the ledger independently usable and places research control in a
 proposed sibling component. Preserve the Claim–Proof–Run split, append-only
 history, same-machine concurrency and crash recovery.
 
+### What Cold, Notes and Ledger compare
+
+Cold, Notes and Ledger are three ways to resume the same research task.
+Each starts a fresh session with the same model, task, current sources and
+time limit. The benchmark uses the same interruption point and grades the
+same final answer format. What changes is the handoff.
+
+| Arm | What the next session receives | What the agent does |
+| --- | --- | --- |
+| Cold | The task and current sources. | Rebuilds the findings it needs from the sources. |
+| Notes | The task, current sources, a Markdown handoff and any files it references. | Reads the findings, source links and dead ends. Checks which findings still apply. |
+| Ledger | The task, current sources, a SQLite ledger and its artifacts. | Looks up Claims, follows their Proofs and Runs, and checks whether the evidence is still current. |
+
+For example, say the builder ruled out a solver on a reference case.
+Before the next session, the tolerance changes for a new case. Cold
+rechecks the reference case. Notes can carry the failing case and its
+source. Ledger can carry the Claim, the check that tested it and the
+result. Each agent still has to apply the new tolerance.
+
+Compare Notes with Cold to measure the value of a written handoff. Compare
+Ledger with Notes to see whether structured evidence earns the extra work
+of recording and looking it up. Count the cost of making and using each
+handoff across all three sessions. Phase 3 adds a fourth arm, Harness, to
+measure what a coordinator adds to Ledger.
+
+All nine live pilot trials scored 100 on small tasks. Cold took 47–57
+seconds, Notes took 66–72, and Ledger took 143–174. The pilot confirmed
+that the benchmark could interrupt and resume the trials. The larger
+comparison still needs complete token counts.
+[Pilot results](PILOT_RESULT.md) · [Evaluation protocol](EVALUATION_PLAN.md#what-to-compare)
+
 ### Phase 0 — Establish the baseline
 
-The boundary ADR records the architecture decision. The thresholds in the
-[paired evaluation plan](EVALUATION_PLAN.md#pilot-and-decision-gates) are
-proposed until the scored run. The [live pilot](PILOT_RESULT.md) exercised
-Cold, Notes and Ledger on all three fixture families. The Codex adapter
-isolates each session. A seeded generator produces twelve [fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates).
-Review the fixtures and verify complete usage capture at the interruption
-boundary before freezing the protocol.
-Run the current ledger through it with reviewed fixture commands in a
-disposable workspace. The 2026-08 [result](RESULT.md) remains the original
-cost result.
+**Status** — The live pilot is complete. The scored baseline is pending.
+
+Use the [twelve fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates)
+to prepare the scored comparison. Verify that token totals include the last
+model request before interruption. Review and freeze the tasks, model,
+budgets, prompts and grading rules before collecting scores. Run the three
+arms in disposable workspaces.
+The [August 2026 result](RESULT.md) records the first cost comparison.
 
 **Exit gate** — All three arms replay from the same manifest, interruption
 and source drift are observable, and blind grading works. Publish the
@@ -38,11 +67,16 @@ and execution-policy defects can proceed independently of the cost result.
 
 ### Phase 1 — Close the remaining trust gaps
 
-The checkout already rejects unknown expectations and non-finite numeric
-results, supports explicit JSON and labelled numeric reads, includes Canonical
-Names in new Claim IDs, and derives computed state from qualifying evidence.
+**Status** — The trust fixes are in place. The paired rerun that measures
+their effect on answer quality and cost is pending.
+
+Make sure a fresh session can tell which evidence still holds, recover
+after a crash and review a Proof before it runs. The ledger rejects unknown
+expectations and non-finite numeric results. It supports explicit JSON and
+labelled numeric reads. New Claim IDs include Canonical Names. The ledger
+derives computed state from qualifying evidence.
 Existing numeric Proofs keep their legacy read semantics. Existing Claim IDs
-keep resolving. Remaining release blockers for unattended use are:
+keep resolving.
 
 - Dossier evidence lists and grades now use fresh passing Runs. A failure
   ends the earlier passes for that Proof. A later fresh pass can qualify
@@ -125,6 +159,9 @@ scenarios and publish the effect on answer quality and costs.
 
 ### Phase 2 — Remove measured workflow costs
 
+**Status** — Retry-safe Claim writes and faster search are in place. We still
+need to time the full workflow and run the scored comparison.
+
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
 has a runtime scaling regression test and avoids pairwise contradiction
@@ -200,8 +237,11 @@ operation timings. The paired evaluation measures the full workflow.
 
 ### Phase 3 — Prototype coordination beside the ledger
 
-Start with one objective, explicit acceptance and stop rules, a small
-dependency graph, one worker at a time, and one attempt record per probe.
+**Status** — Planned. Start once the standalone ledger passes Phase 2.
+
+Build a coordinator that picks ready work, saves results and resumes after
+interruption. Start with one objective, explicit acceptance and stop rules,
+a small dependency graph, one worker at a time, and one attempt record per probe.
 Record `no_signal`, blockers, and actual cost. On restart, reconcile
 completed checkpoints and recover interrupted attempts. Use public ledger
 operations to preserve evidence from each completed probe.
@@ -233,6 +273,8 @@ designs linked from the boundary ADR.
 ledger and both lightweight arms before expanding coordination scope.
 
 ### Phase 4 — Synthesize and qualify a release
+
+**Status** — Planned. Start once the coordinator passes Phase 3.
 
 Generate a reproducible report from a pinned run snapshot. Include the
 answer and its Claim, Proof and source references, current supporting and
