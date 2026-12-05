@@ -30,8 +30,16 @@ one-line reply and a long report alike. Drop them only when the user says to.
    failing`.
 10. Put the command first and the condition second. "Stop the server before you
     edit the config."
-11. It is always better to over-explain using simple and clear language instead
-    of underexplaning with difficult and unclear language
+
+## Give the reader the context they need
+
+In a status update, state the goal in ordinary words if the reader needs
+it to understand the result. Say what happened, what it means for the goal,
+and what still needs an answer. Name a test, metric or tool when its name
+helps the reader.
+
+Read the reply as if you missed the earlier updates. If you have to guess
+what the work is for or where it stands, add the missing sentence.
 
 ## What stays exact
 
@@ -44,7 +52,7 @@ something, that word wins.
 The rules serve the reader. A sentence that obeys all ten and still reads badly
 has failed. Fix the sentence.
 
-## Example
+## Examples
 
 Before:
 
@@ -55,3 +63,13 @@ Before:
 After:
 
 > The cache causes the peak-hour latency.
+
+Before:
+
+> The scored comparison remains open. The build timed out and usage is incomplete.
+
+After:
+
+> We’re testing whether keeping notes helps the next session finish faster.
+> One session hit the time limit while setting up. We still don’t know whether
+> keeping notes saves time.
