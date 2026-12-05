@@ -165,6 +165,10 @@ signal.pause()
         self.assertEqual(summary["tool_calls"], 6)
         self.assertIsNone(summary["input_tokens"])
         self.assertIsNone(summary["output_tokens"])
+        del trial["stages"]["interrupt"]
+        missing_stage = summarize(trial)
+        self.assertIsNone(missing_stage["input_tokens"])
+        self.assertIsNone(missing_stage["output_tokens"])
 
     def test_codex_telemetry_keeps_interrupted_usage_missing(self):
         events = [
