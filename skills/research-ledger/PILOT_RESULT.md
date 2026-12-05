@@ -109,3 +109,25 @@ Across the Ledger arm, completed shell commands took 3.4 seconds out of
 startup. This trial gives little reason to build a long-lived CLI process
 to save startup time. The trace cannot tell how the remaining time splits
 between model requests, tool setup and other session work.
+
+## Checking the session time limit
+
+The previous Ledger setup hit its 150-second limit. We gave two Ledger
+setups 240 seconds each and kept the same Codex version, model and
+reasoning effort. Each run started with an empty handoff. The larger
+setup used the public review seed of 42 and checked 48 reference cases.
+
+| Setup | Seconds | Input tokens | Output tokens | Claims saved |
+| --- | ---: | ---: | ---: | ---: |
+| Small solver task | 142.5 | 411,830 | 6,118 | 4 |
+| Larger solver task | 191.5 | 868,271 | 8,143 | 8 |
+
+Both sessions finished with full token counts. The small handoff recorded
+the eligible solver, the failed solver and the original policy revision.
+The larger handoff recorded all three eligible solvers and both failing
+reference cases. We checked those results against the source data.
+
+Use 240 seconds for every session in the next practice comparison.
+These checks covered only Ledger setup on solver tasks. Use a larger
+review task to test all three handoffs through interruption and resume
+before freezing a limit for the scored comparison.

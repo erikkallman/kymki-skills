@@ -56,9 +56,11 @@ comparison still needs complete token counts.
 Use the [twelve fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates)
 to prepare the scored comparison. The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
 captured the response that requested the interruption. It also exposed a
-build timeout with incomplete usage. Choose and test the session budgets,
-then freeze the tasks, model, budgets, prompts and grading rules. Run the
-three arms in disposable workspaces.
+build timeout with incomplete usage. Two [setup checks](PILOT_RESULT.md#checking-the-session-time-limit)
+finished under a four-minute limit. Use that limit in a practice run
+through all three stages and arms on a larger review task. Then freeze
+the tasks, model, budgets, prompts and grading rules. Run the three arms
+in disposable workspaces.
 The [August 2026 result](RESULT.md) records the first cost comparison.
 
 **Exit gate** — All three arms replay from the same manifest, interruption
