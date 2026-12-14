@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,11 +12,14 @@ import tempfile
 import pilot_app_server
 
 
-def overrides(work, stage):
+def overrides(work, stage, codex):
     profile = "ledger_pilot"
     python = Path(sys.executable).resolve()
     files = {":minimal": "read", str(Path(sys.base_prefix).resolve()): "read",
              str(work): "write"}
+    if sys.platform == "linux":
+        # Bubblewrap re-executes Codex inside the sandbox.
+        files[str(Path(codex).resolve())] = "read"
     settings = {
         "default_permissions": json.dumps(profile),
         "approval_policy": '"never"',
@@ -46,7 +50,7 @@ def verify_boundary(codex, work, config):
             "with marker.open('x') as handle: handle.write('check')\n"
             "marker.unlink()\n"
             "try: Path(sys.argv[1]).read_bytes()\n"
-            "except PermissionError: pass\n"
+            "except (PermissionError, FileNotFoundError): pass\n"
             "else: raise SystemExit('sandbox can read a neighboring workspace')\n"
         )
         subprocess.run(
@@ -70,7 +74,10 @@ def main():
         parser.error("run this adapter from a prepared pilot workspace")
     if meter_path and (not args.app_server or stage != "interrupt"):
         parser.error("metered interruption requires the app-server adapter")
-    config = overrides(work, stage)
+    codex = shutil.which(args.codex)
+    if codex is None:
+        parser.error(f"Codex executable not found: {args.codex}")
+    config = overrides(work, stage, codex)
     try:
         verify_boundary(args.codex, work, config)
     except (OSError, subprocess.SubprocessError) as error:
