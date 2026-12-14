@@ -28,6 +28,10 @@ ARMS = {
     ),
 }
 STAGES = ("build", "interrupt", "resume")
+BLOCK_FAULTS = {
+    "provider_unavailable": "provider limit interrupted the pilot",
+    "missing_codex_host": "Codex could not find its code-mode host",
+}
 
 
 def dump(path, value):
@@ -136,6 +140,12 @@ def session(command, work, record, stage, text, timeout, metered_interrupt=False
         metadata["usage_source"] = "metered_barrier"
     if outcome == "failed" and (metadata or {}).get("provider_error"):
         outcome = "provider_unavailable"
+    # Codex can complete a turn even when its tool host never started.
+    if (metadata or {}).get("provider") == "codex":
+        with (record / "stderr.log").open("rb") as errors:
+            if any(b"failed to spawn code-mode host" in line and
+                   b"host executable was not found" in line for line in errors):
+                outcome = "missing_codex_host"
     return {
         "outcome": outcome,
         "exit_code": process.returncode,
@@ -231,7 +241,7 @@ def run_trial(output, fixture, arm, command, timeout, metered_interrupt):
         dump(record / "result.json", stages[stage])
         # A fresh workspace at the same path keeps persisted Proof paths valid.
         previous = work.rename(record / "workspace")
-        if stages[stage]["outcome"] == "provider_unavailable":
+        if stages[stage]["outcome"] in BLOCK_FAULTS:
             break
     report = read_json(previous / "answer.json")
     dump(trial / "answer.json", report)
@@ -257,21 +267,22 @@ def run(output, selected, command, seed, timeout, fixture_data, metered_interrup
     trials = []
     for fixture, arms in zip(selected, schedule):
         block = []
-        invalid = False
+        fault = None
         for arm in arms:
             trial = run_trial(output, fixture, arm, command, timeout, metered_interrupt)
             block.append(trial)
-            if any(stage["outcome"] == "provider_unavailable" for stage in trial["stages"].values()):
-                invalid = True
+            fault = next((stage["outcome"] for stage in trial["stages"].values()
+                          if stage["outcome"] in BLOCK_FAULTS), None)
+            if fault:
                 break
         for trial in block:
-            trial["grade"] = None if invalid else grade(
+            trial["grade"] = None if fault else grade(
                 trial["report"], fixture["key"], fixture["sources"],
             )
-            trial["block_outcome"] = "provider_unavailable" if invalid else "completed"
+            trial["block_outcome"] = fault or "completed"
         trials.extend(block)
         dump(output / "results.json", trials)
-        if invalid:
+        if fault:
             break
     return trials
 
@@ -304,8 +315,10 @@ def main():
         args.output.resolve(), selected, command, args.seed, args.timeout, fixture_data,
         args.metered_interrupt,
     )
-    if any(trial["block_outcome"] == "provider_unavailable" for trial in trials):
-        parser.exit(1, "provider limit interrupted the pilot; rerun the entire affected block\n")
+    for trial in trials:
+        if trial["block_outcome"] in BLOCK_FAULTS:
+            reason = BLOCK_FAULTS[trial["block_outcome"]]
+            parser.exit(1, f"{reason}. Please rerun the entire affected block\n")
 
 
 if __name__ == "__main__":

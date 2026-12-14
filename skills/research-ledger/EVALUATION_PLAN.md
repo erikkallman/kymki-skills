@@ -219,6 +219,10 @@ Pin the Codex version and verify this path before using a new version.
 On a provider usage-limit or rate-limit failure, the launcher keeps the
 stage logs, marks the partial block ungraded, and stops before starting
 another session. Retry all arms for that fixture after provider recovery.
+The launcher also stops and leaves the block ungraded if Codex reports
+a missing code-mode host. Install the matching `codex-code-mode-host`
+beside the Codex binary and repeat the block in a fresh directory.
+The isolation check alone cannot confirm that Codex can run model tools.
 
 Run `python3 bench/pilot_summary.py PATH_TO_RESULTS_JSON` to see per-arm
 scores, elapsed time and tool counts. Add `--require-complete-usage` before

@@ -224,6 +224,27 @@ signal.pause()
             self.assertEqual(partial["completed_commands"], 1)
             self.assertEqual(partial["completed_command_duration_ms"], 17)
 
+    def test_missing_codex_host_invalidates_even_a_completed_turn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "pilot"
+            result = subprocess.run([
+                sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver",
+                "--output", str(output), "--", sys.executable, "-c",
+                """import sys
+print('{"type":"thread.started"}')
+print('failed to spawn code-mode host /bin/codex-code-mode-host: host executable was not found',
+      file=sys.stderr)
+print('{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":5}}')
+""",
+            ], capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"code-mode host", result.stderr)
+            trial, = json.loads((output / "results.json").read_text())
+            self.assertEqual(list(trial["stages"]), ["build"])
+            self.assertEqual(trial["block_outcome"], "missing_codex_host")
+            self.assertIsNone(trial["grade"])
+            self.assertIsNone(summarize(trial)["input_tokens"])
+
     def test_quota_fault_invalidates_the_block_without_launching_more_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "pilot"
