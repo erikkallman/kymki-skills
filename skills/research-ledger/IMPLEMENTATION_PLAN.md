@@ -45,8 +45,9 @@ measure what a coordinator adds to Ledger.
 
 All nine live pilot trials scored 100 on small tasks. Cold took 47–57
 seconds, Notes took 66–72, and Ledger took 143–174. The pilot confirmed
-that the benchmark could interrupt and resume the trials. The larger
-comparison still needs complete token counts.
+that the benchmark could interrupt and resume the trials. On a larger
+practice task, all three methods scored 100 with complete token counts.
+Cold finished fastest. The 12-task comparison is still pending.
 [Pilot results](PILOT_RESULT.md) · [Evaluation protocol](EVALUATION_PLAN.md#what-to-compare)
 
 ### Phase 0 — Establish the baseline
@@ -57,9 +58,12 @@ Use the [twelve fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-ca
 to prepare the scored comparison. The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
 captured the response that requested the interruption. It also exposed a
 build timeout with incomplete usage. Two [setup checks](PILOT_RESULT.md#checking-the-session-time-limit)
-finished under a four-minute limit. Use that limit in a practice run
-through all three stages and arms on a larger review task. Then freeze
-the tasks, model, budgets, prompts and grading rules. Run the three arms
+finished under a four-minute limit. The [larger practice run](PILOT_RESULT.md#larger-solver-practice-run-2026-12-14)
+confirmed that all nine sessions fit that limit on one solver task.
+
+Next, generate the 12 tasks with a seed distinct from the practice seed.
+Review the answers and source dependencies. Freeze the tasks, model,
+budgets, prompts and grading rules at one revision. Run all three methods
 in disposable workspaces.
 The [August 2026 result](RESULT.md) records the first cost comparison.
 

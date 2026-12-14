@@ -127,7 +127,46 @@ the eligible solver, the failed solver and the original policy revision.
 The larger handoff recorded all three eligible solvers and both failing
 reference cases. We checked those results against the source data.
 
-Use 240 seconds for every session in the next practice comparison.
-These checks covered only Ledger setup on solver tasks. Use a larger
-review task to test all three handoffs through interruption and resume
-before freezing a limit for the scored comparison.
+These checks covered only Ledger setup on solver tasks. We chose 240
+seconds per session for the larger practice comparison.
+
+## Larger solver practice run, 2026-12-14
+
+We tested whether a fresh session could finish the task after the
+error limit changed. The first session checked five solvers against
+48 reference cases. We interrupted the second session after it inspected
+a new case. The third session had to apply the tighter limit and explain
+which findings still held.
+
+We ran `solver-scored-01` from the public review seed 42 on Streamyboi.
+The source was `c9ec4ca`. The remote Git snapshot had its own commit
+ID, `7e39ff7`. We used Codex CLI `0.177.4`, `gpt-6.2-sol` and high
+reasoning effort. Schedule seed 4818 put Ledger first, then Cold and Notes.
+
+We excluded the first attempt because the Codex installation lacked
+`codex-code-mode-host`. Ledger and Cold could not run commands and missed
+the interruption. We kept the logs and repeated all three methods in a
+fresh directory with the matching helper installed. The runner now stops
+and leaves the comparison ungraded when it detects this fault (`49c7320`).
+
+| Method | Score / 100 | Setup (s) | Until interruption (s) | Resume (s) | Total (s) | Input tokens | Output tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cold | 100 | 25.3 | 23.2 | 20.9 | 69.4 | 202,336 | 2,408 |
+| Notes | 100 | 63.6 | 39.3 | 48.0 | 151.0 | 382,086 | 6,124 |
+| Ledger | 100 | 156.8 | 76.1 | 95.7 | 328.6 | 1,051,646 | 12,778 |
+
+We rounded each time separately. All nine sessions stayed within the
+240-second limit. Each interruption occurred after inspection and before
+the recheck returned. We matched the token counts for each interrupted
+session to its individual responses, including the final tool request.
+Input counts include cached tokens. We did not measure fees.
+
+All three methods returned identical answers with no critical failures.
+They kept the two historical exclusions and switched from solver D to
+solver B when the limit fell from 50 to 20 parts per billion. Solver D
+had an error of 35. Solver B was the fastest remaining eligible solver.
+
+Ledger took 2.2 times as long as Notes and used 2.7 times as many tokens.
+Even the resume session took longer with Ledger. This task was cheap to
+recompute. The 12-task comparison will test whether that pattern holds
+across different kinds of work.
