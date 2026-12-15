@@ -47,24 +47,24 @@ All nine live pilot trials scored 100 on small tasks. Cold took 47–57
 seconds, Notes took 66–72, and Ledger took 143–174. The pilot confirmed
 that the benchmark could interrupt and resume the trials. On a larger
 practice task, all three methods scored 100 with complete token counts.
-Cold finished fastest. The 12-task comparison is still pending.
+Cold finished fastest. The [12-task comparison](BASELINE.md#results-2026-12-15)
+confirmed the same pattern on all three task families.
 [Pilot results](PILOT_RESULT.md) · [Evaluation protocol](EVALUATION_PLAN.md#what-to-compare)
 
 ### Phase 0 — Establish the baseline
 
-**Status** — The live pilot is complete. The scored baseline is pending.
+**Status** — The scored baseline is complete. All three methods scored
+100 on every task. Ledger took 2.13 times as long as Notes and used
+3.47 times as many tokens by median paired ratio.
 
-Use the [twelve fixture candidates](EVALUATION_PLAN.md#prepare-scored-fixture-candidates)
-to prepare the scored comparison. The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
+The [metered solver pilot](PILOT_RESULT.md#metered-solver-pilot-2026-12-05)
 captured the response that requested the interruption. It also exposed a
 build timeout with incomplete usage. Two [setup checks](PILOT_RESULT.md#checking-the-session-time-limit)
 finished under a four-minute limit. The [larger practice run](PILOT_RESULT.md#larger-solver-practice-run-2026-12-14)
 confirmed that all nine sessions fit that limit on one solver task.
 
-Next, generate the 12 tasks with a seed distinct from the practice seed.
-Review the answers and source dependencies. Freeze the tasks, model,
-budgets, prompts and grading rules at one revision. Run all three methods
-in disposable workspaces.
+The [frozen protocol and results](BASELINE.md) cover all 108 scored
+sessions. Use fresh tasks for any comparison after tuning.
 The [August 2026 result](RESULT.md) records the first cost comparison.
 
 **Exit gate** — All three arms replay from the same manifest, interruption
@@ -74,8 +74,9 @@ and execution-policy defects can proceed independently of the cost result.
 
 ### Phase 1 — Close the remaining trust gaps
 
-**Status** — The trust fixes are in place. The paired rerun that measures
-their effect on answer quality and cost is pending.
+**Status** — The trust fixes are in place. The scored run found no
+critical failures. It compared handoff methods on the current code.
+It cannot isolate the effect of each fix or verify crash recovery.
 
 Make sure a fresh session can tell which evidence still holds, recover
 after a crash and review a Proof before it runs. The ledger rejects unknown
@@ -166,8 +167,11 @@ scenarios and publish the effect on answer quality and costs.
 
 ### Phase 2 — Remove measured workflow costs
 
-**Status** — Retry-safe Claim writes and faster search are in place. We still
-need to time the full workflow and run the scored comparison.
+**Status** — Retry-safe Claim writes and faster search are in place.
+Ledger failed both cost comparisons. Keep Phase 3 on hold.
+Start by tracing the work needed to save findings and use them again.
+Ledger averaged 79 seconds more than Notes during setup and 38 seconds
+more during resume. Retest any improvement on fresh tasks.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
