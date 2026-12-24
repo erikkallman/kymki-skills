@@ -110,6 +110,11 @@ startup. This trial gives little reason to build a long-lived CLI process
 to save startup time. The trace cannot tell how the remaining time splits
 between model requests, tool setup and other session work.
 
+Correction, 2026-12-24: Codex reports about 0 ms for a short command, so the
+3.4 seconds is too low. The [trace](TRACE-2026-12-24.md#results-2026-12-24)
+timed the commands directly. They took 7% of Ledger's time, so the conclusion
+stands.
+
 ## Checking the session time limit
 
 The previous Ledger setup hit its 150-second limit. We gave two Ledger

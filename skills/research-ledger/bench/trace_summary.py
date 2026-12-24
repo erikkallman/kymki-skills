@@ -17,7 +17,7 @@ CALL = "|".join(READS + WRITES)
 USES_LEDGER = re.compile(r"-m[\"',\s]+ledger\b")
 # A call is `ledger [options] list`, `$LEDGER list`, `ledger("list")` or `[*base, "list"`.
 LEDGER_CALL = re.compile(
-    r"(?:\bledger|\$\{?\w+(?:\[@\])?\}?\"?)(?:\s+--?[\w-]+(?:[ =]\S+)?)*?\s+(" + CALL + r")\b"
+    r"(?:\bledger|\$\{?\w+(?:\[@\])?\}?\"?)(?:\s+--?[\w-]+(?:[ =]\S+)?)*?\s+[\"']*(" + CALL + r")\b"
     r"|(?:(?<![.\w])\w+\(|\*\w+,)\s*[\"'](" + CALL + r")[\"']"
 )
 LEDGER_LOOKUP = re.compile(r"\b(list|dossier|show|queue|wake|leases|grade)\b[\s\"',]*([\w:]*)")
@@ -40,9 +40,15 @@ def ledger_calls(text):
     return [shell or script for shell, script in LEDGER_CALL.findall(text)]
 
 
+def saved(files):
+    """Separate written notes from the scripts and data that back a Proof."""
+    return "handoff_write" if ".md" in files else "evidence_file"
+
+
 def label(item):
     if item["type"] == "file_change":
-        return "handoff_write" if any("handoff/" in path for path in item.get("paths", ())) else "task"
+        paths = [path for path in item.get("paths", ()) if "handoff/" in path]
+        return saved(" ".join(paths)) if paths else "task"
     text = command_text(item)
     calls = ledger_calls(text)
     if "--help" in text and USES_LEDGER.search(text):
@@ -57,7 +63,7 @@ def label(item):
         return "skill"
     files = DATABASE.sub("", text)
     if WRITES_HANDOFF.search(files):
-        return "handoff_write"
+        return saved(files)
     return "handoff_read" if "handoff/" in files else "task"
 
 
@@ -151,7 +157,7 @@ def summarize_session(path, seconds, python_times=()):
         repeated += len(found & seen)
         seen |= found
         failed += bool(item.get("exit_code"))
-        refusals += output.count('"refused"')
+        refusals += output.count('"refused": "')
     if together:
         previous = share(latest)
     for row in labels.values():
@@ -216,11 +222,27 @@ def extra(rows):
     return {name: round(value, 1) for name, value in ordered}
 
 
+def totals(rows):
+    result = {key: round(sum(row[key] for row in rows), 1) for key in (
+        "seconds", "command_seconds", "steps", "responses", "help_requests",
+        "repeated_lookups", "failed_commands", "refusals")}
+    for row in rows:
+        for key, value in row["tokens"].items():
+            result[key] = result.get(key, 0) + value
+    names = sorted({name for row in rows for name in row["labels"]})
+    result["reread_kb"] = {name: round(sum(
+        row["labels"].get(name, {}).get("reread_bytes", 0) for row in rows) / 1000, 1)
+        for name in names}
+    return result
+
+
 def compare(rows):
     def total(arm, key):
         return sum(row[key] for row in rows if row["arm"] == arm)
 
     return {
+        "totals": {arm: totals([row for row in rows if row["arm"] == arm])
+                   for arm in ("ledger", "notes")},
         "extra_seconds": round(total("ledger", "seconds") - total("notes", "seconds"), 1),
         "extra_command_seconds": round(
             total("ledger", "command_seconds") - total("notes", "command_seconds"), 1),
@@ -245,7 +267,10 @@ def main():
         if not rows:
             parser.error("no sessions to compare")
         result = compare(rows)
-    print(json.dumps(result, indent=1))
+    if args.action == "read":
+        print("[\n" + ",\n".join(json.dumps(row) for row in result) + "\n]")
+    else:
+        print(json.dumps(result, indent=1))
 
 
 if __name__ == "__main__":

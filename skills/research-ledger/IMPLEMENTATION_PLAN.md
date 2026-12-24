@@ -169,10 +169,11 @@ scenarios and publish the effect on answer quality and costs.
 
 **Status** — Retry-safe Claim writes and faster search are in place.
 Ledger failed both cost comparisons. Keep Phase 3 on hold.
-Start by tracing the work needed to save findings and use them again.
 Ledger averaged 79 seconds more than Notes during setup and 38 seconds
 more during resume. Retest any improvement on fresh tasks.
-The [trace plan of 2026-12-24](TRACE-2026-12-24.md) covers this work.
+The [trace of 2026-12-24](TRACE-2026-12-24.md#results-2026-12-24) shows
+where the time goes. Saving a finding costs the most. Cut the calls it takes
+first. That alone will not pass the cost gate.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already

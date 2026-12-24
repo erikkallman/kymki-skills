@@ -51,7 +51,8 @@ class Labels(unittest.TestCase):
             f"{LEDGER} --trusted-local observe --from handoff/claim.json": "ledger_write",
             "cat handoff/notes.md": "handoff_read",
             "cat >> handoff/notes.md <<EOF": "handoff_write",
-            "cp sources/policy.json handoff/policy.json": "handoff_write",
+            "cp sources/policy.json handoff/policy.json": "evidence_file",
+            f'{LEDGER} --agent a --session build "hypothesis" "--statement" x': "ledger_write",
             "cat sources/history.json": "task",
         }
         for text, expected in cases.items():
@@ -60,6 +61,7 @@ class Labels(unittest.TestCase):
 
     def test_label_reads_the_path_of_a_file_change(self):
         for path, expected in (("/work/handoff/notes.md", "handoff_write"),
+                               ("/work/handoff/check.py", "evidence_file"),
                                ("/work/answer.json", "task")):
             with self.subTest(path=path):
                 self.assertEqual(label({"type": "file_change", "paths": [path]}), expected)
@@ -147,6 +149,7 @@ class Sessions(unittest.TestCase):
             finish(1300, "i3", f"{LEDGER} show c_1"),
             finish(1400, "i4", f"{LEDGER} show c_2"),
             finish(1500, "i5", f"{LEDGER} record --from c.json", refused, 1),
+            finish(1550, "i8", "cat toolkit/ledger/cli.py", 'json.dumps({"refused": category})'),
             finish(1600, "i6", "cat handoff/notes.md"),
             finish(1700, "i7", "cat handoff/notes.md"),
         ], 1.0)
@@ -198,7 +201,10 @@ class Comparison(unittest.TestCase):
         def row(fixture, arm, seconds):
             return {"fixture": fixture, "arm": arm, "stage": "build", "seconds": sum(seconds.values()),
                     "startup_seconds": 0, "closing_seconds": 0, "command_seconds": 1,
-                    "labels": {name: {"seconds": value, "steps": 1} for name, value in seconds.items()}}
+                    "steps": 1, "responses": 2, "help_requests": 0, "repeated_lookups": 0,
+                    "failed_commands": 0, "refusals": 0, "tokens": {"input_tokens": 5},
+                    "labels": {name: {"seconds": value, "steps": 1, "reread_bytes": 500}
+                               for name, value in seconds.items()}}
         result = compare([
             row("a", "notes", {"task": 10}), row("a", "ledger", {"task": 11, "skill": 4}),
             row("b", "notes", {"task": 10}), row("b", "ledger", {"task": 10, "skill": 2, "help": 3}),
@@ -206,6 +212,8 @@ class Comparison(unittest.TestCase):
         self.assertEqual(result["extra_seconds"], 10)
         self.assertEqual(result["by_label"], {"skill": 6, "help": 3, "task": 1})
         self.assertEqual(result["by_task"]["b"], {"help": 3, "skill": 2, "task": 0})
+        self.assertEqual(result["totals"]["ledger"]["input_tokens"], 10)
+        self.assertEqual(result["totals"]["ledger"]["reread_kb"], {"help": 0.5, "skill": 1.0, "task": 1.0})
 
     def test_command_line_compares_a_saved_file(self):
         with tempfile.TemporaryDirectory() as tmp:
