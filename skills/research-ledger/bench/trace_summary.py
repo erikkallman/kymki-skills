@@ -105,9 +105,11 @@ def covered(intervals):
     return total
 
 
-def read_python_times(work):
+def read_python_times(work, provider="codex"):
     """Read (start, end, kind) of each python3 run, in milliseconds."""
     if not (work / ".bin").is_dir():
+        if provider == "claude":  # Its events arrive as commands run, so they carry the times.
+            return []
         raise ValueError(f"session was not traced: {work}")
     log = work / TIMES
     if not log.exists():
@@ -182,6 +184,8 @@ def summarize_session(path, seconds, python_times=()):
         "ledger_run_seconds": round(
             covered(run[:2] for run in python_times if run[2] == "ledger") / 1000, 3),
         "responses": len(responses),
+        "unmetered_responses": max(0, sum(
+            event["type"] == "response.started" for event in events) - len(responses)),
         "tokens": {key: sum(row.get(key) or 0 for row in usage) for key in (
             "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")},
         "labels": labels,
@@ -270,7 +274,8 @@ def read_run(output):
                 "evidence": read_evidence(handoff),
                 "prose_bytes": sum(path.stat().st_size for path in handoff.rglob("*.md")),
                 **summarize_session(record / "stdout.log", result["seconds"],
-                                    read_python_times(record / "workspace")),
+                                    read_python_times(record / "workspace",
+                                                      (result["telemetry"] or {}).get("provider"))),
             })
     return rows
 

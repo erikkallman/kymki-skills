@@ -188,6 +188,7 @@ def codex_telemetry(path):
     provider_error = None
     observed_usage = None
     identity = {}
+    provider = "codex"
     with path.open(encoding="utf-8", errors="replace") as log:
         for line in log:
             try:
@@ -199,6 +200,7 @@ def codex_telemetry(path):
             kind = event.get("type")
             if kind == "thread.started":
                 recognized = True
+                provider = event.get("provider", provider)
                 identity = {key: event[key] for key in ("model", "model_provider", "reasoning_effort", "user_agent")
                             if key in event}
             if kind == "usage.updated" and isinstance(event.get("usage"), dict):
@@ -222,7 +224,7 @@ def codex_telemetry(path):
     if not recognized:
         return None
     return {
-        "provider": "codex",
+        "provider": provider,
         "tool_calls": len(tool_items),
         "completed_commands": len(completed_commands),
         "completed_command_duration_ms": sum(completed_commands.values())
