@@ -11,7 +11,13 @@ import unittest
 BENCH = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(BENCH))
 
-from trace_summary import command_text, compare, label, ledger_calls, read_python_times, read_run, summarize_session
+sys.path.insert(0, str(BENCH.parent))
+
+from ledger.store import Ledger
+from trace_summary import (
+    command_text, compare, label, ledger_calls, read_evidence, read_python_times, read_run,
+    summarize_session,
+)
 
 
 LEDGER = "PYTHONPATH=toolkit python3 -m ledger --db handoff/research.db"
@@ -171,7 +177,7 @@ class Runs(unittest.TestCase):
             handoff.mkdir(parents=True)
             (record / "workspace" / ".bin").mkdir()
             (handoff / "audit.md").write_text("x" * 30)
-            (handoff / "research.db").write_text("x" * 500)
+            Ledger.create(handoff / "research.db").close()
             (record / "stdout.log").write_text(json.dumps(OPEN))
             (record / "workspace" / ".python-times").write_text("2.5 3.5 other\n")
             (Path(tmp) / "results.json").write_text(json.dumps([{
@@ -182,6 +188,48 @@ class Runs(unittest.TestCase):
             row, = read_run(Path(tmp))
         self.assertEqual(row["prose_bytes"], 30)
         self.assertEqual(row["command_seconds"], 1.0)
+        self.assertEqual(row["evidence"]["claims"], 0)
+
+
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.work = Path(self.dir.name)
+        (self.work / "handoff").mkdir()
+        (self.work / "a.json").write_text("9")
+        self.ledger = Ledger.create(self.work / "handoff" / "research.db")
+        self.addCleanup(self.ledger.close)
+        self.question = self.ledger.add_hypothesis(
+            statement="nothing is above 10", falsifier="a value above 10", agent="a", session="s")
+
+    def save(self, body, code, *names, expect=9):
+        token = self.ledger.search(body, agent="a", session="s")["token"]
+        self.ledger.observe(
+            form="prose", body=body, falsifier="another value", names=["a"],
+            proof={"kind": "execution", "body": {
+                "command": [sys.executable, "-c", code, *names],
+                "expect": {"value": expect, "tolerance": 0}}},
+            relevance={"hypothesis": self.question, "direction": "supports"},
+            agent="a", session="s", token=token, cwd=self.work)
+
+    def test_counts_claims_that_a_pinned_passing_run_supports(self):
+        self.save("the value is 9", "import sys; print(open(sys.argv[1]).read())", "a.json")
+        self.assertEqual(read_evidence(self.work / "handoff"), {
+            "claims": 1, "proved": 1, "runs": 1, "missing_watch": 0, "unpinned": []})
+
+    def test_names_a_source_that_the_run_read_but_did_not_pin(self):
+        self.save("the value is 9", "print(open('a.json').read())")
+        self.assertEqual(read_evidence(self.work / "handoff")["unpinned"], ["a.json"])
+
+    def test_a_claim_with_a_failing_run_is_not_proved(self):
+        self.save("the value is 8", "print(9)", expect=8)
+        found = read_evidence(self.work / "handoff")
+        self.assertEqual((found["claims"], found["proved"]), (1, 0))
+
+    def test_a_handoff_without_a_ledger_has_no_evidence_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(read_evidence(Path(tmp)))
 
 
 class PythonTimes(unittest.TestCase):
@@ -202,7 +250,8 @@ class Comparison(unittest.TestCase):
             return {"fixture": fixture, "arm": arm, "stage": "build", "seconds": sum(seconds.values()),
                     "startup_seconds": 0, "closing_seconds": 0, "command_seconds": 1,
                     "steps": 1, "responses": 2, "help_requests": 0, "repeated_lookups": 0,
-                    "failed_commands": 0, "refusals": 0, "tokens": {"input_tokens": 5},
+                    "failed_commands": 0, "refusals": 0,
+                    "tokens": {"input_tokens": 5, "output_tokens": 1},
                     "labels": {name: {"seconds": value, "steps": 1, "reread_bytes": 500}
                                for name, value in seconds.items()}}
         result = compare([
@@ -214,6 +263,37 @@ class Comparison(unittest.TestCase):
         self.assertEqual(result["by_task"]["b"], {"help": 3, "skill": 2, "task": 0})
         self.assertEqual(result["totals"]["ledger"]["input_tokens"], 10)
         self.assertEqual(result["totals"]["ledger"]["reread_kb"], {"help": 0.5, "skill": 1.0, "task": 1.0})
+
+    def test_compare_takes_any_two_methods(self):
+        def row(fixture, stage, arm, seconds, claims=None):
+            evidence = claims and {"claims": claims, "proved": claims, "runs": claims,
+                                   "missing_watch": 0, "unpinned": []}
+            return {"fixture": fixture, "arm": arm, "stage": stage, "seconds": seconds,
+                    "startup_seconds": 0, "closing_seconds": 0, "command_seconds": 1,
+                    "steps": 1, "responses": 1, "help_requests": 0, "repeated_lookups": 0,
+                    "failed_commands": 0, "refusals": 0,
+                    "tokens": {"input_tokens": seconds * 10, "output_tokens": 0},
+                    "labels": {"ledger_write": {"seconds": seconds, "steps": 1, "reread_bytes": 0}},
+                    "evidence": evidence}
+        result = compare([
+            row("a", "build", "ledger", 10, 1), row("a", "resume", "ledger", 10, 2),
+            row("a", "build", "recipe", 6, 2), row("a", "resume", "recipe", 4, 2),
+            row("b", "build", "ledger", 10, 1), row("b", "build", "recipe", 8, 4),
+            row("a", "build", "notes", 99),
+        ], "recipe", "ledger")
+        self.assertEqual(result["extra_seconds"], -12)
+        self.assertEqual(result["ratios"]["by_task"], {
+            "a": {"seconds": 0.5, "tokens": 0.5}, "b": {"seconds": 0.8, "tokens": 0.8}})
+        self.assertEqual(result["ratios"]["median"], {"seconds": 0.65, "tokens": 0.65})
+        self.assertEqual(result["totals"]["recipe"]["claims"], 6)
+        self.assertEqual(result["totals"]["recipe"]["save_seconds_per_claim"], 3.0)
+        self.assertNotIn("notes", result["totals"])
+
+    def test_saved_trace_keeps_its_published_numbers(self):
+        rows = json.loads((BENCH / "trace_results.json").read_text())
+        result = compare(rows)
+        self.assertEqual(result["extra_seconds"], 499.9)
+        self.assertEqual(list(result["by_label"].items())[0], ("ledger_write", 259.7))
 
     def test_command_line_compares_a_saved_file(self):
         with tempfile.TemporaryDirectory() as tmp:

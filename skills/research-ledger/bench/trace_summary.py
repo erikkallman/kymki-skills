@@ -1,9 +1,14 @@
 """Show which actions take the time in traced pilot sessions."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
+import sqlite3
+from statistics import median
+import tempfile
 
 from pilot_codex import TIMES
 from pilot_run import STAGES
@@ -25,6 +30,7 @@ DATABASE = re.compile(r"handoff/[\w.-]+\.db\b")
 SAVED_FILE = re.compile(r"\b(?:toolkit|handoff)/[\w./*-]+")
 WRITES_HANDOFF = re.compile(
     r">\s*[\"']?handoff/|\b(?:cp|mv|tee)\b[^\n;&|]*\shandoff/|handoff/[^\n]*\.write_text")
+JSON_NAME = re.compile(r"[\w-][\w.-]*\.json\b")
 TOOLS = ("command_execution", "file_change", "dynamic_tool_call", "mcp_tool_call", "web_search")
 
 
@@ -187,6 +193,63 @@ def summarize_session(path, seconds, python_times=()):
     }
 
 
+def unpinned_names(command, environment, inputs, folders):
+    """Name the JSON files a run read whose contents the ledger did not hash."""
+    kept = {**environment.get("code", {}), **environment.get("watch", {})}
+    pinned = {Path(name).name for name, digest in kept.items() if digest != "missing"}
+    text = command if isinstance(command, str) else " ".join(map(str, command))
+    local = {}
+    for folder in folders:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                local.setdefault(path.name, []).append(path)
+    for name in pinned:
+        for path in local.get(name, ()):
+            if path.suffix != ".json":
+                text += "\n" + path.read_text(encoding="utf-8", errors="replace")
+    return {
+        name for name in set(JSON_NAME.findall(text)) - pinned
+        if name in local and not any(
+            "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() in inputs
+            for path in local[name])
+    }
+
+
+def read_evidence(handoff):
+    """Count what the saved ledger can prove. A handoff without a ledger has no counts."""
+    found = sorted(handoff.rglob("*.db"))
+    if not found:
+        return None
+    result = {"claims": 0, "proved": 0, "runs": 0, "missing_watch": 0}
+    unpinned = set()
+    for path in found:
+        with tempfile.TemporaryDirectory() as tmp:
+            # Work on a copy, because opening a database can change its files.
+            for part in path.parent.glob(path.name + "*"):
+                if not part.name.endswith("-shm"):
+                    shutil.copy(part, tmp)
+            connection = sqlite3.connect(str(Path(tmp) / path.name))
+            try:
+                result["claims"] += connection.execute("SELECT COUNT(*) FROM claims").fetchone()[0]
+                result["proved"] += connection.execute(
+                    "SELECT COUNT(DISTINCT p.claim_id) FROM runs r JOIN proofs p ON p.id = r.proof_id "
+                    "WHERE r.how = 'executed' AND r.verdict = 'pass'").fetchone()[0]
+                runs = connection.execute(
+                    "SELECT r.environment, r.inputs, r.verdict, p.body FROM runs r "
+                    "JOIN proofs p ON p.id = r.proof_id WHERE r.how = 'executed'").fetchall()
+            finally:
+                connection.close()
+        for environment, inputs, verdict, body in runs:
+            environment = json.loads(environment or "{}")
+            result["runs"] += 1
+            result["missing_watch"] += "missing" in environment.get("watch", {}).values()
+            if verdict == "pass":
+                unpinned |= unpinned_names(json.loads(body)["command"], environment,
+                                           json.loads(inputs or "[]"),
+                                           (handoff, handoff.parent / "sources", handoff.parent))
+    return {**result, "unpinned": sorted(unpinned)}
+
+
 def read_run(output):
     rows = []
     for trial in json.loads((output / "results.json").read_text(encoding="utf-8")):
@@ -200,6 +263,7 @@ def read_run(output):
                 "outcome": result["outcome"], "score": trial["grade"]["score"],
                 "metered_tokens": [(result["telemetry"] or {}).get(key)
                                    for key in ("input_tokens", "output_tokens")],
+                "evidence": read_evidence(handoff),
                 "prose_bytes": sum(path.stat().st_size for path in handoff.rglob("*.md")),
                 **summarize_session(record / "stdout.log", result["seconds"],
                                     read_python_times(record / "workspace")),
@@ -207,11 +271,11 @@ def read_run(output):
     return rows
 
 
-def extra(rows):
-    """Seconds under each label, Ledger minus Notes, largest first."""
+def extra(rows, arm, against):
+    """Seconds under each label, one method minus the other, largest first."""
     totals = {}
     for row in rows:
-        sign = {"ledger": 1, "notes": -1}[row["arm"]]
+        sign = {arm: 1, against: -1}[row["arm"]]
         parts = {name: value["seconds"] for name, value in row["labels"].items()}
         for name in ("startup", "closing"):
             if row[f"{name}_seconds"]:
@@ -233,23 +297,51 @@ def totals(rows):
     result["reread_kb"] = {name: round(sum(
         row["labels"].get(name, {}).get("reread_bytes", 0) for row in rows) / 1000, 1)
         for name in names}
+    # The counts in a handoff include the earlier stages, so take the last one.
+    saved = {row["fixture"]: row["evidence"]["claims"] for row in rows if row.get("evidence")}
+    if any(saved.values()):
+        result["claims"] = sum(saved.values())
+        result["save_seconds_per_claim"] = round(sum(
+            row["labels"].get(name, {}).get("seconds", 0)
+            for row in rows for name in ("ledger_write", "evidence_file")) / result["claims"], 1)
     return result
 
 
-def compare(rows):
-    def total(arm, key):
-        return sum(row[key] for row in rows if row["arm"] == arm)
+def cost_ratios(rows, arm, against):
+    """Divide one method's cost by the other's, for each task over its sessions."""
+    def cost(fixture, name, key):
+        return sum(row["seconds"] if key == "seconds" else
+                   row["tokens"]["input_tokens"] + row["tokens"]["output_tokens"]
+                   for row in rows if row["fixture"] == fixture and row["arm"] == name)
+
+    exact = {fixture: {key: cost(fixture, arm, key) / cost(fixture, against, key)
+                       for key in ("seconds", "tokens")}
+             for fixture in dict.fromkeys(row["fixture"] for row in rows)}
+    return {
+        "by_task": {fixture: {key: round(value, 3) for key, value in ratio.items()}
+                    for fixture, ratio in exact.items()},
+        "median": {key: round(median(ratio[key] for ratio in exact.values()), 3)
+                   for key in ("seconds", "tokens")},
+    }
+
+
+def compare(rows, arm="ledger", against="notes"):
+    rows = [row for row in rows if row["arm"] in (arm, against)]
+
+    def total(name, key):
+        return sum(row[key] for row in rows if row["arm"] == name)
 
     return {
-        "totals": {arm: totals([row for row in rows if row["arm"] == arm])
-                   for arm in ("ledger", "notes")},
-        "extra_seconds": round(total("ledger", "seconds") - total("notes", "seconds"), 1),
+        "totals": {name: totals([row for row in rows if row["arm"] == name])
+                   for name in (arm, against)},
+        "ratios": cost_ratios(rows, arm, against),
+        "extra_seconds": round(total(arm, "seconds") - total(against, "seconds"), 1),
         "extra_command_seconds": round(
-            total("ledger", "command_seconds") - total("notes", "command_seconds"), 1),
-        "by_label": extra(rows),
-        "by_stage": {stage: extra(row for row in rows if row["stage"] == stage)
+            total(arm, "command_seconds") - total(against, "command_seconds"), 1),
+        "by_label": extra(rows, arm, against),
+        "by_stage": {stage: extra((row for row in rows if row["stage"] == stage), arm, against)
                      for stage in STAGES if any(row["stage"] == stage for row in rows)},
-        "by_task": {name: extra(row for row in rows if row["fixture"] == name)
+        "by_task": {name: extra((row for row in rows if row["fixture"] == name), arm, against)
                     for name in dict.fromkeys(row["fixture"] for row in rows)},
     }
 
@@ -259,6 +351,8 @@ def main():
     parser.add_argument("action", choices=("read", "compare"),
                         help="read a run directory, or compare rows that read printed")
     parser.add_argument("path", type=Path)
+    parser.add_argument("--arm", default="ledger", help="the method to compare (default: ledger)")
+    parser.add_argument("--against", default="notes", help="the method it is set against (default: notes)")
     args = parser.parse_args()
     if args.action == "read":
         result = read_run(args.path)
@@ -266,7 +360,10 @@ def main():
         rows = json.loads(args.path.read_text(encoding="utf-8"))
         if not rows:
             parser.error("no sessions to compare")
-        result = compare(rows)
+        for name in (args.arm, args.against):
+            if not any(row["arm"] == name for row in rows):
+                parser.error(f"no {name} sessions in {args.path}")
+        result = compare(rows, args.arm, args.against)
     if args.action == "read":
         print("[\n" + ",\n".join(json.dumps(row) for row in result) + "\n]")
     else:
