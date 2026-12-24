@@ -220,7 +220,8 @@ def read_evidence(handoff):
     found = sorted(handoff.rglob("*.db"))
     if not found:
         return None
-    result = {"claims": 0, "proved": 0, "runs": 0, "missing_watch": 0}
+    result = {"claims": 0, "proved": 0, "runs": 0, "missing_watch": 0, "passed": 0,
+              "passed_on_source": 0}
     unpinned = set()
     for path in found:
         with tempfile.TemporaryDirectory() as tmp:
@@ -244,6 +245,9 @@ def read_evidence(handoff):
             result["runs"] += 1
             result["missing_watch"] += "missing" in environment.get("watch", {}).values()
             if verdict == "pass":
+                kept = [*environment.get("code", {}), *environment.get("watch", {})]
+                result["passed"] += 1
+                result["passed_on_source"] += any("sources" in Path(name).parts for name in kept)
                 unpinned |= unpinned_names(json.loads(body)["command"], environment,
                                            json.loads(inputs or "[]"),
                                            (handoff, handoff.parent / "sources", handoff.parent))

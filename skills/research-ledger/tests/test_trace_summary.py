@@ -216,7 +216,18 @@ class Evidence(unittest.TestCase):
     def test_counts_claims_that_a_pinned_passing_run_supports(self):
         self.save("the value is 9", "import sys; print(open(sys.argv[1]).read())", "a.json")
         self.assertEqual(read_evidence(self.work / "handoff"), {
-            "claims": 1, "proved": 1, "runs": 1, "missing_watch": 0, "unpinned": []})
+            "claims": 1, "proved": 1, "runs": 1, "missing_watch": 0, "passed": 1,
+            "passed_on_source": 0, "unpinned": []})
+
+    def test_counts_runs_that_track_the_source_and_not_a_copy(self):
+        for folder in ("sources", "handoff"):
+            (self.work / folder).mkdir(exist_ok=True)
+            (self.work / folder / "a.json").write_text("9")
+        code = "import sys; print(open(sys.argv[1]).read())"
+        self.save("the value is 9", code, "sources/a.json")
+        self.save("the copied value is 9", code, "handoff/a.json")
+        found = read_evidence(self.work / "handoff")
+        self.assertEqual((found["passed"], found["passed_on_source"]), (2, 1))
 
     def test_names_a_source_that_the_run_read_but_did_not_pin(self):
         self.save("the value is 9", "print(open('a.json').read())")
