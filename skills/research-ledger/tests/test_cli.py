@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,19 @@ class Walkthrough(CliCase):
         self.assertEqual(refusal["refused"], "ledger")
         self.assertIn("init", refusal["error"])
         self.assertFalse(self.db.exists())
+
+    def test_a_readback_can_say_a_claim_is_usable(self):
+        claim = self.record(self.hypothesis())["claim"]
+        self.ledger("readback", claim, "--unusable", "--note", "which case is C?")
+        self.ledger("readback", claim, "--usable")
+        with sqlite3.connect(self.db) as connection:
+            usable = [row[0] for row in connection.execute("SELECT usable FROM readbacks ORDER BY seq")]
+        self.assertEqual(usable, [0, 1])
+
+    def test_a_readback_cannot_be_both_usable_and_unusable(self):
+        claim = self.record(self.hypothesis())["claim"]
+        refusal = self.ledger("readback", claim, "--usable", "--unusable", expect=2)
+        self.assertEqual(refusal["refused"], "structure")
 
     def test_a_new_ledger_starts_empty(self):
         hypothesis = self.hypothesis()

@@ -346,7 +346,8 @@ python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
 ## Leave one readback
 
 The dossier hands you one ageing claim. Say whether you could act on it without
-asking anyone:
+asking anyone. Pass `--usable` if you could. If you could not, say what was
+missing:
 
 ```bash
 python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \

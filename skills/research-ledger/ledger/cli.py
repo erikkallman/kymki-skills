@@ -579,7 +579,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     readback = sub.add_parser("readback")
     readback.add_argument("claim")
-    readback.add_argument("--unusable", action="store_true")
+    verdict = readback.add_mutually_exclusive_group()
+    verdict.add_argument("--usable", action="store_true", help="the default")
+    verdict.add_argument("--unusable", action="store_true")
     readback.add_argument("--note")
     readback.set_defaults(run=command_readback)
 
