@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 
+from pilot_codex import TIMES
 from pilot_run import STAGES
 
 
@@ -92,21 +93,21 @@ def covered(intervals):
     return total
 
 
-def read_shell_times(path):
-    """Read the start and end of each shell command, in milliseconds."""
-    return [tuple(float(part) * 1000 for part in line.split())
-            for line in path.read_text(encoding="utf-8").splitlines()]
+def read_python_times(path):
+    """Read (start, end, kind) of each python3 run, in milliseconds."""
+    rows = [line.split() for line in path.read_text(encoding="utf-8").splitlines()]
+    return [(float(first) * 1000, float(last) * 1000, kind) for first, last, kind in rows]
 
 
-def summarize_session(path, seconds, shell_times=()):
-    # The event stream cannot time short shell commands. See TRACE-2026-12-24.md.
+def summarize_session(path, seconds, python_times=()):
+    # Events miss the time of short commands. See TRACE-2026-12-24.md.
     events = list(read_events(path))
     if not events or any("at_ms" not in event for event in events):
         raise ValueError(f"no event times in {path}")
     first = next(event["at_ms"] for event in events if event["type"] == "thread.started")
     last = events[-1]["at_ms"]
     responses = [event for event in events if event["type"] == "response.completed"]
-    started, intervals, labels, calls, seen = {}, list(shell_times), {}, {}, set()
+    started, intervals, labels, calls, seen = {}, [run[:2] for run in python_times], {}, {}, set()
     help_requests = repeated = failed = refusals = steps = 0
     previous = first
     for event in events:
@@ -118,8 +119,7 @@ def summarize_session(path, seconds, shell_times=()):
             continue
         done, steps = event["at_ms"], steps + 1
         text, output = command_text(item), item.get("output") or ""
-        if item["type"] != "command_execution":
-            intervals.append((started.get(item["id"], done), done))
+        intervals.append((started.get(item["id"], done), done))
         name = label(item)
         row = labels.setdefault(name, {"steps": 0, "seconds": 0, "output_bytes": 0, "reread_bytes": 0})
         size = len(output.encode())
@@ -147,7 +147,10 @@ def summarize_session(path, seconds, shell_times=()):
         "command_seconds": round(running / 1000, 3),
         "model_seconds": round((last - first - running) / 1000, 3),
         "steps": steps,
-        "timed_commands": len(shell_times),
+        "python_runs": len(python_times),
+        "ledger_runs": sum(kind == "ledger" for *_, kind in python_times),
+        "ledger_run_seconds": round(
+            covered(run[:2] for run in python_times if run[2] == "ledger") / 1000, 3),
         "responses": len(responses),
         "tokens": {key: sum(row.get(key) or 0 for row in usage) for key in (
             "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")},
@@ -175,7 +178,7 @@ def read_run(output):
                                    for key in ("input_tokens", "output_tokens")],
                 "prose_bytes": sum(path.stat().st_size for path in handoff.rglob("*.md")),
                 **summarize_session(record / "stdout.log", result["seconds"],
-                                    read_shell_times(record / "workspace" / ".command-times")),
+                                    read_python_times(record / "workspace" / TIMES)),
             })
     return rows
 

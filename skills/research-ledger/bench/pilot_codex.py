@@ -13,25 +13,33 @@ import tempfile
 import pilot_app_server
 
 
-def time_shell(work):
-    """Log the start and end of each shell command.
+TIMES = ".python-times"
+
+
+def time_python(work, python=sys.executable):
+    """Put a `python3` first on the path that logs the time of each run.
 
     Codex sends both events of a short command after it ends, so the event
-    stream cannot time it. Bash reads this file before it runs a command.
+    stream cannot time it. Return the directory to add to PATH.
     """
-    script = work / ".trace-shell"
-    log = shlex.quote(str(work / ".command-times"))
-    script.write_text(
-        "__trace_start=$EPOCHREALTIME\n"
-        "unset BASH_ENV\n"
-        f"__trace_log={log}\n"
-        """trap 'printf "%s %s\\n" "$__trace_start" "$EPOCHREALTIME" >> "$__trace_log"' EXIT\n""",
+    folder = work / ".bin"
+    folder.mkdir()
+    wrapper = folder / "python3"
+    wrapper.write_text(
+        "#!/bin/bash\n"
+        "start=$EPOCHREALTIME\n"
+        f'{shlex.quote(str(python))} "$@"\n'
+        "code=$?\n"
+        'case " $* " in *" -m ledger "*) kind=ledger ;; *) kind=other ;; esac\n'
+        f'echo "$start $EPOCHREALTIME $kind" >> {shlex.quote(str(work / TIMES))}\n'
+        "exit $code\n",
         encoding="utf-8",
     )
-    return script
+    wrapper.chmod(0o755)
+    return folder
 
 
-def overrides(work, stage, codex, trace=False):
+def overrides(work, stage, codex, timer=None):
     profile = "ledger_pilot"
     python = Path(sys.executable).resolve()
     files = {":minimal": "read", str(Path(sys.base_prefix).resolve()): "read",
@@ -47,16 +55,28 @@ def overrides(work, stage, codex, trace=False):
         ) + "}",
         f"permissions.{profile}.network.enabled": "false",
         "shell_environment_policy.inherit": '"none"',
-        "shell_environment_policy.set.PATH": json.dumps(f"{python.parent}:/usr/bin:/bin"),
+        "shell_environment_policy.set.PATH": json.dumps(
+            ":".join([*([str(timer)] if timer else []), str(python.parent), "/usr/bin", "/bin"])),
         "shell_environment_policy.set.LEDGER_PILOT_STAGE": json.dumps(stage),
         "shell_environment_policy.set.AGENT": '"pilot"',
         "shell_environment_policy.set.SESSION": json.dumps(stage),
         "features.apps": "false",
         "web_search": '"disabled"',
     }
-    if trace:
-        settings["shell_environment_policy.set.BASH_ENV"] = json.dumps(str(time_shell(work)))
     return [arg for key, value in settings.items() for arg in ("-c", f"{key}={value}")]
+
+
+def verify_timer(codex, work, config, timer):
+    """Require the wrapper to log a run from inside the sandbox."""
+    subprocess.run(
+        [codex, "sandbox", *config, "-P", "ledger_pilot", "-C", str(work),
+         "--", str(timer / "python3"), "-c", "pass"],
+        check=True, stdout=sys.stderr, timeout=15,
+    )
+    log = work / TIMES
+    if not log.is_file():
+        raise OSError("the python3 wrapper logged no time")
+    log.unlink()
 
 
 def verify_boundary(codex, work, config):
@@ -102,9 +122,12 @@ def main():
     codex = shutil.which(args.codex)
     if codex is None:
         parser.error(f"Codex executable not found: {args.codex}")
-    config = overrides(work, stage, codex, args.trace)
+    timer = time_python(work) if args.trace else None
+    config = overrides(work, stage, codex, timer)
     try:
         verify_boundary(args.codex, work, config)
+        if timer:
+            verify_timer(args.codex, work, config, timer)
     except (OSError, subprocess.SubprocessError) as error:
         sys.exit(f"pilot isolation preflight failed: {error}")
     if args.app_server:

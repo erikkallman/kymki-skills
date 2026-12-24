@@ -76,11 +76,11 @@ class Labels(unittest.TestCase):
 
 
 class Sessions(unittest.TestCase):
-    def summarize(self, events, seconds, shell_times=()):
+    def summarize(self, events, seconds, python_times=()):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "stdout.log"
             path.write_text("\n".join(map(json.dumps, events)) + "\n{")
-            return summarize_session(path, seconds, shell_times)
+            return summarize_session(path, seconds, python_times)
 
     def test_parts_of_a_session_add_up_to_its_length(self):
         row = self.summarize([
@@ -93,7 +93,7 @@ class Sessions(unittest.TestCase):
             finish(6500, "i2", f"{LEDGER} list"),
             response(8500),
             {"type": "turn.completed", "at_ms": 8500},
-        ], 9.0, [(3000, 3100), (6000, 6500)])
+        ], 9.0, [(3000, 3100, "other"), (6000, 6500, "ledger")])
         self.assertEqual(row["labels"]["skill"]["seconds"], 2.1)
         self.assertEqual(row["labels"]["ledger_read"]["seconds"], 3.4)
         self.assertEqual(row["closing_seconds"], 2.0)
@@ -105,15 +105,16 @@ class Sessions(unittest.TestCase):
     def test_overlapping_commands_count_once(self):
         row = self.summarize([
             OPEN, start(2000, "i1"), start(2500, "i2"), finish(3000, "i1"), finish(4000, "i2"),
-        ], 3.0, [(2000, 3000), (2500, 4000)])
+        ], 3.0, [(2000, 3000, "ledger"), (2500, 4000, "ledger")])
         self.assertEqual(row["command_seconds"], 2.0)
         self.assertEqual(row["labels"]["task"], {
             "steps": 2, "seconds": 3.0, "output_bytes": 0, "reread_bytes": 0})
 
-    def test_command_time_comes_from_the_shell_and_not_from_events(self):
-        row = self.summarize([OPEN, start(2000, "i1"), finish(2000, "i1")], 1.0, [(1900, 1990)])
+    def test_python_times_fill_in_what_the_events_miss(self):
+        row = self.summarize([OPEN, start(2000, "i1"), finish(2000, "i1")], 1.0,
+                             [(1900, 1990, "ledger")])
         self.assertEqual(row["command_seconds"], 0.09)
-        self.assertEqual(row["timed_commands"], 1)
+        self.assertEqual((row["ledger_runs"], row["ledger_run_seconds"]), (1, 0.09))
 
     def test_interrupted_command_falls_in_the_closing_time(self):
         row = self.summarize([OPEN, start(2000, "i1"), finish(3000, "i1"), start(5000, "i2")], 4.0)
@@ -159,7 +160,7 @@ class Runs(unittest.TestCase):
             (handoff / "audit.md").write_text("x" * 30)
             (handoff / "research.db").write_text("x" * 500)
             (record / "stdout.log").write_text(json.dumps(OPEN))
-            (record / "workspace" / ".command-times").write_text("2.5 3.5\n")
+            (record / "workspace" / ".python-times").write_text("2.5 3.5 other\n")
             (Path(tmp) / "results.json").write_text(json.dumps([{
                 "fixture": "solver", "arm": "ledger", "block_outcome": "completed",
                 "grade": {"score": 100},
