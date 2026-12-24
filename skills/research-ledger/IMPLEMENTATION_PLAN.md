@@ -174,7 +174,9 @@ more during resume. Retest any improvement on fresh tasks.
 The [trace of 2026-12-24](TRACE-2026-12-24.md#results-2026-12-24) shows
 where the time goes. Saving a finding costs the most. Cut the calls it takes
 first. That alone will not pass the cost gate.
-The [plan of 2026-12-24](SAVE_PLAN-2026-12-24.md) covers that experiment.
+The [experiment of 2026-12-24](SAVE_PLAN-2026-12-24.md#results-with-claude-2026-12-24)
+ran with Claude. A short worked example cut Ledger's time to 0.83 of what it was.
+It is now in the skill. Ledger still takes 1.59 times as long as Notes.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
