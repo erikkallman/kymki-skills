@@ -64,6 +64,13 @@ class CliCase(unittest.TestCase):
 
 
 class Walkthrough(CliCase):
+    def test_a_missing_ledger_says_how_to_start_one(self):
+        self.db = self.db.with_name("absent.db")
+        refusal = self.ledger("list", expect=1)
+        self.assertEqual(refusal["refused"], "ledger")
+        self.assertIn("init", refusal["error"])
+        self.assertFalse(self.db.exists())
+
     def test_a_new_ledger_starts_empty(self):
         hypothesis = self.hypothesis()
         view = self.ledger("dossier", hypothesis)

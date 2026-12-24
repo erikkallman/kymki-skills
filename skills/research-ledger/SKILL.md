@@ -15,6 +15,15 @@ search and a write per claim, and it earns that back only when someone returns.
 
 ## Enter by seeing what is there
 
+If the project has no ledger yet, create one. Every other command refuses until
+you do:
+
+```bash
+python3 -m ledger --db research.db init
+```
+
+Otherwise start by listing what it holds:
+
 ```bash
 python3 -m ledger --db research.db list
 ```

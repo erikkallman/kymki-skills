@@ -586,7 +586,9 @@ class Ledger(Projections):
     def open(cls, path) -> "Ledger":
         path = Path(path)
         if not path.exists():
-            raise LedgerError("no ledger at %s" % path)
+            raise LedgerError(
+                "no ledger at %s; check the path, or run init to start one" % path
+            )
         connection = cls._connect(path)
         found = connection.execute(
             "SELECT MAX(version) AS version FROM schema_migrations"
