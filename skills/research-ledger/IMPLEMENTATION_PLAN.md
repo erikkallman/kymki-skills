@@ -174,6 +174,7 @@ more during resume. Retest any improvement on fresh tasks.
 The [trace of 2026-12-24](TRACE-2026-12-24.md#results-2026-12-24) shows
 where the time goes. Saving a finding costs the most. Cut the calls it takes
 first. That alone will not pass the cost gate.
+The [plan of 2026-12-24](SAVE_PLAN-2026-12-24.md) covers that experiment.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
