@@ -92,14 +92,21 @@ def covered(intervals):
     return total
 
 
-def summarize_session(path, seconds):
+def read_shell_times(path):
+    """Read the start and end of each shell command, in milliseconds."""
+    return [tuple(float(part) * 1000 for part in line.split())
+            for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def summarize_session(path, seconds, shell_times=()):
+    # The event stream cannot time short shell commands. See TRACE-2026-12-24.md.
     events = list(read_events(path))
     if not events or any("at_ms" not in event for event in events):
         raise ValueError(f"no event times in {path}")
     first = next(event["at_ms"] for event in events if event["type"] == "thread.started")
     last = events[-1]["at_ms"]
     responses = [event for event in events if event["type"] == "response.completed"]
-    started, intervals, labels, calls, seen = {}, [], {}, {}, set()
+    started, intervals, labels, calls, seen = {}, list(shell_times), {}, {}, set()
     help_requests = repeated = failed = refusals = steps = 0
     previous = first
     for event in events:
@@ -111,7 +118,8 @@ def summarize_session(path, seconds):
             continue
         done, steps = event["at_ms"], steps + 1
         text, output = command_text(item), item.get("output") or ""
-        intervals.append((started.get(item["id"], done), done))
+        if item["type"] != "command_execution":
+            intervals.append((started.get(item["id"], done), done))
         name = label(item)
         row = labels.setdefault(name, {"steps": 0, "seconds": 0, "output_bytes": 0, "reread_bytes": 0})
         size = len(output.encode())
@@ -139,6 +147,7 @@ def summarize_session(path, seconds):
         "command_seconds": round(running / 1000, 3),
         "model_seconds": round((last - first - running) / 1000, 3),
         "steps": steps,
+        "timed_commands": len(shell_times),
         "responses": len(responses),
         "tokens": {key: sum(row.get(key) or 0 for row in usage) for key in (
             "input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens")},
@@ -165,7 +174,8 @@ def read_run(output):
                 "metered_tokens": [(result["telemetry"] or {}).get(key)
                                    for key in ("input_tokens", "output_tokens")],
                 "prose_bytes": sum(path.stat().st_size for path in handoff.rglob("*.md")),
-                **summarize_session(record / "stdout.log", result["seconds"]),
+                **summarize_session(record / "stdout.log", result["seconds"],
+                                    read_shell_times(record / "workspace" / ".command-times")),
             })
     return rows
 

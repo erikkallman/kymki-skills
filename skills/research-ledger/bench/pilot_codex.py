@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -12,7 +13,25 @@ import tempfile
 import pilot_app_server
 
 
-def overrides(work, stage, codex):
+def time_shell(work):
+    """Log the start and end of each shell command.
+
+    Codex sends both events of a short command after it ends, so the event
+    stream cannot time it. Bash reads this file before it runs a command.
+    """
+    script = work / ".trace-shell"
+    log = shlex.quote(str(work / ".command-times"))
+    script.write_text(
+        "__trace_start=$EPOCHREALTIME\n"
+        "unset BASH_ENV\n"
+        f"__trace_log={log}\n"
+        """trap 'printf "%s %s\\n" "$__trace_start" "$EPOCHREALTIME" >> "$__trace_log"' EXIT\n""",
+        encoding="utf-8",
+    )
+    return script
+
+
+def overrides(work, stage, codex, trace=False):
     profile = "ledger_pilot"
     python = Path(sys.executable).resolve()
     files = {":minimal": "read", str(Path(sys.base_prefix).resolve()): "read",
@@ -35,6 +54,8 @@ def overrides(work, stage, codex):
         "features.apps": "false",
         "web_search": '"disabled"',
     }
+    if trace:
+        settings["shell_environment_policy.set.BASH_ENV"] = json.dumps(str(time_shell(work)))
     return [arg for key, value in settings.items() for arg in ("-c", f"{key}={value}")]
 
 
@@ -81,7 +102,7 @@ def main():
     codex = shutil.which(args.codex)
     if codex is None:
         parser.error(f"Codex executable not found: {args.codex}")
-    config = overrides(work, stage, codex)
+    config = overrides(work, stage, codex, args.trace)
     try:
         verify_boundary(args.codex, work, config)
     except (OSError, subprocess.SubprocessError) as error:

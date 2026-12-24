@@ -15,6 +15,7 @@ from contextlib import redirect_stdout
 BENCH = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(BENCH))
 
+from pilot_codex import time_shell
 from pilot_grade import fixtures, grade
 from pilot_run import codex_telemetry, session
 from pilot_summary import summarize
@@ -261,6 +262,23 @@ signal.pause()
         })
         self.assertTrue(all(type(event["at_ms"]) is int
                             for event in (started, finished, change, response)))
+
+    def test_shell_timer_records_each_command_and_keeps_its_exit_code(self):
+        clock = subprocess.run(["bash", "-c", "echo $EPOCHREALTIME"], capture_output=True, text=True)
+        if not clock.stdout.strip():
+            self.skipTest("bash 5 or later is required")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            env = {"PATH": os.environ["PATH"], "BASH_ENV": str(time_shell(work))}
+            quiet = subprocess.run(["bash", "-c", "cd /; bash -c true; sleep 0.2"],
+                                   env=env, capture_output=True)
+            failed = subprocess.run(["bash", "-c", "exit 3"], env=env, capture_output=True)
+            times = [tuple(map(float, line.split()))
+                     for line in (work / ".command-times").read_text().splitlines()]
+        self.assertEqual((quiet.returncode, quiet.stdout, quiet.stderr), (0, b"", b""))
+        self.assertEqual(failed.returncode, 3)
+        self.assertEqual(len(times), 2)
+        self.assertGreaterEqual(times[0][1] - times[0][0], 0.2)
 
     def test_untraced_log_omits_command_output(self):
         events = io.StringIO()
