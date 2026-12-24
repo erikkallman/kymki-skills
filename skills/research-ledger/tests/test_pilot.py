@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,7 +18,7 @@ sys.path.insert(0, str(BENCH))
 
 from pilot_codex import TIMES, time_python
 from pilot_grade import fixtures, grade
-from pilot_run import codex_telemetry, session
+from pilot_run import RECIPE, codex_telemetry, prepare, session
 from pilot_summary import summarize
 from pilot_app_server import BarrierMeter, Client
 from scored_fixtures import generate
@@ -305,6 +306,50 @@ signal.pause()
             trials = json.loads((output / "results.json").read_text())
             self.assertEqual({row["arm"] for row in trials}, {"notes", "ledger"})
             self.assertTrue(all(row["grade"]["score"] == 100 for row in trials))
+
+    def test_recipe_workspace_differs_from_ledger_only_in_the_skill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = {}
+            for arm in ("ledger", "recipe"):
+                work = Path(tmp) / arm
+                prepare(work, fixtures()["solver"], arm, "build", None)
+                contents[arm] = {str(path.relative_to(work)): path.read_bytes()
+                                 for path in work.rglob("*") if path.is_file()}
+        ledger, recipe = contents["ledger"], contents["recipe"]
+        self.assertEqual(ledger.keys(), recipe.keys())
+        self.assertEqual([name for name in ledger if ledger[name] != recipe[name]],
+                         ["toolkit/SKILL.md"])
+        added = RECIPE.read_bytes()
+        self.assertEqual(recipe["toolkit/SKILL.md"].replace(added + b"\n", b"", 1),
+                         ledger["toolkit/SKILL.md"])
+
+    def test_recipe_commands_work_as_printed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            (work / "saved").mkdir()
+            (work / "data").mkdir()
+            readings = work / "data" / "readings.json"
+            readings.write_text('{"values": [3, 9]}')
+            env = dict(os.environ, PYTHONPATH=str(BENCH.parent), AGENT="a", SESSION="s",
+                       PYTHONDONTWRITEBYTECODE="1")
+
+            def shell(text):
+                done = subprocess.run(["bash", "-c", text], cwd=work, env=env,
+                                      capture_output=True, text=True)
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+                return json.loads(done.stdout)
+
+            ledger = 'python3 -m ledger --db saved/research.db --agent a --session s '
+            shell(ledger + "init")
+            ask, search, save = re.findall(r"```bash\n(.*?)```", RECIPE.read_text(), re.S)
+            question = shell(ask)["hypothesis"]
+            token = shell(search)["token"]
+            seen = shell(save.replace("h_4d5e6f", question).replace("t_1a2b3c", token))
+            self.assertEqual(seen["run"]["verdict"], "pass")
+            show = ledger + f"show {seen['run']['seq']}"
+            self.assertEqual(shell(show)["state"], "fresh")
+            readings.write_text('{"values": [3, 50]}')
+            self.assertEqual(shell(show)["state"], "stale")
 
     def test_missing_codex_host_invalidates_even_a_completed_turn(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -6,7 +6,7 @@ from pathlib import Path
 import random
 from statistics import mean, median, quantiles
 
-from pilot_run import ARMS, STAGES
+from pilot_run import DEFAULT_ARMS, STAGES
 from pilot_summary import summarize, total
 
 
@@ -38,7 +38,7 @@ def compare(trials):
     blocks = {task: {} for task in TASKS}
     for trial in trials:
         task, arm = trial["fixture"], trial["arm"]
-        if task not in blocks or arm not in ARMS or arm in blocks[task]:
+        if task not in blocks or arm not in DEFAULT_ARMS or arm in blocks[task]:
             raise ValueError(f"unexpected or duplicate pair: {task} {arm}")
         row = summarize(trial)
         if (row["block_outcome"] != "completed" or row["score"] is None
@@ -49,10 +49,10 @@ def compare(trials):
         row["build"] = aggregate([stages["build"]])
         row["followup_and_resume"] = aggregate([stages["interrupt"], stages["resume"]])
         blocks[task][arm] = row
-    if any(block.keys() != ARMS.keys() for block in blocks.values()):
+    if any(block.keys() != set(DEFAULT_ARMS) for block in blocks.values()):
         raise ValueError("expected all three methods on each of the 12 tasks")
 
-    scores = {arm: [block[arm]["score"] for block in blocks.values()] for arm in ARMS}
+    scores = {arm: [block[arm]["score"] for block in blocks.values()] for arm in DEFAULT_ARMS}
     comparisons = {}
     for other in ("cold", "notes"):
         pairs = [(block["ledger"], block[other]) for block in blocks.values()]
