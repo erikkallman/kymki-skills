@@ -93,9 +93,14 @@ def covered(intervals):
     return total
 
 
-def read_python_times(path):
+def read_python_times(work):
     """Read (start, end, kind) of each python3 run, in milliseconds."""
-    rows = [line.split() for line in path.read_text(encoding="utf-8").splitlines()]
+    if not (work / ".bin").is_dir():
+        raise ValueError(f"session was not traced: {work}")
+    log = work / TIMES
+    if not log.exists():
+        return []
+    rows = [line.split() for line in log.read_text(encoding="utf-8").splitlines()]
     return [(float(first) * 1000, float(last) * 1000, kind) for first, last, kind in rows]
 
 
@@ -109,8 +114,19 @@ def summarize_session(path, seconds, python_times=()):
     responses = [event for event in events if event["type"] == "response.completed"]
     started, intervals, labels, calls, seen = {}, [run[:2] for run in python_times], {}, {}, set()
     help_requests = repeated = failed = refusals = steps = 0
-    previous = first
+    previous, together = first, []
+
+    def share(until):
+        """Split the time since the last group evenly over commands sent together."""
+        for row in together:
+            row["seconds"] += (until - previous) / len(together)
+        together.clear()
+        return until
+
+    latest = first
     for event in events:
+        if event["type"] == "response.completed" and together:
+            previous = share(latest)
         item = event.get("item") or {}
         if item.get("type") not in TOOLS:
             continue
@@ -124,10 +140,10 @@ def summarize_session(path, seconds, python_times=()):
         row = labels.setdefault(name, {"steps": 0, "seconds": 0, "output_bytes": 0, "reread_bytes": 0})
         size = len(output.encode())
         row["steps"] += 1
-        row["seconds"] += max(0, done - previous)
+        together.append(row)
         row["output_bytes"] += size
         row["reread_bytes"] += size * sum(response["at_ms"] > done for response in responses)
-        previous = max(previous, done)
+        latest = max(latest, done)
         for call in ledger_calls(text):
             calls[call] = calls.get(call, 0) + 1
         help_requests += text.count("--help") if name == "help" else 0
@@ -136,6 +152,8 @@ def summarize_session(path, seconds, python_times=()):
         seen |= found
         failed += bool(item.get("exit_code"))
         refusals += output.count('"refused"')
+    if together:
+        previous = share(latest)
     for row in labels.values():
         row["seconds"] = round(row["seconds"] / 1000, 3)
     running = covered(intervals)
@@ -178,7 +196,7 @@ def read_run(output):
                                    for key in ("input_tokens", "output_tokens")],
                 "prose_bytes": sum(path.stat().st_size for path in handoff.rglob("*.md")),
                 **summarize_session(record / "stdout.log", result["seconds"],
-                                    read_python_times(record / "workspace" / TIMES)),
+                                    read_python_times(record / "workspace")),
             })
     return rows
 

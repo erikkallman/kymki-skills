@@ -11,7 +11,7 @@ import unittest
 BENCH = Path(__file__).resolve().parents[1] / "bench"
 sys.path.insert(0, str(BENCH))
 
-from trace_summary import command_text, compare, label, ledger_calls, read_run, summarize_session
+from trace_summary import command_text, compare, label, ledger_calls, read_python_times, read_run, summarize_session
 
 
 LEDGER = "PYTHONPATH=toolkit python3 -m ledger --db handoff/research.db"
@@ -110,6 +110,15 @@ class Sessions(unittest.TestCase):
         self.assertEqual(row["labels"]["task"], {
             "steps": 2, "seconds": 3.0, "output_bytes": 0, "reread_bytes": 0})
 
+    def test_commands_sent_together_share_their_time(self):
+        row = self.summarize([
+            OPEN, response(4000),
+            finish(4100, "i1", "cat toolkit/SKILL.md"), finish(5000, "i2", "cat handoff/notes.md"),
+            response(7000), finish(8000, "i3", "cat handoff/notes.md"),
+        ], 7.0)
+        self.assertEqual(row["labels"]["skill"]["seconds"], 2.0)
+        self.assertEqual(row["labels"]["handoff_read"]["seconds"], 5.0)
+
     def test_python_times_fill_in_what_the_events_miss(self):
         row = self.summarize([OPEN, start(2000, "i1"), finish(2000, "i1")], 1.0,
                              [(1900, 1990, "ledger")])
@@ -157,6 +166,7 @@ class Runs(unittest.TestCase):
             record = Path(tmp) / "solver" / "ledger" / "build"
             handoff = record / "workspace" / "handoff"
             handoff.mkdir(parents=True)
+            (record / "workspace" / ".bin").mkdir()
             (handoff / "audit.md").write_text("x" * 30)
             (handoff / "research.db").write_text("x" * 500)
             (record / "stdout.log").write_text(json.dumps(OPEN))
@@ -169,6 +179,18 @@ class Runs(unittest.TestCase):
             row, = read_run(Path(tmp))
         self.assertEqual(row["prose_bytes"], 30)
         self.assertEqual(row["command_seconds"], 1.0)
+
+
+class PythonTimes(unittest.TestCase):
+    def test_session_without_python_runs_has_no_times(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".bin").mkdir()
+            self.assertEqual(read_python_times(Path(tmp)), [])
+
+    def test_session_without_the_wrapper_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, "not traced"):
+                read_python_times(Path(tmp))
 
 
 class Comparison(unittest.TestCase):
