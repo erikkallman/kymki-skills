@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench"))
 
 from paired_summary import compare, interval, TASKS
-from pilot_run import DEFAULT_ARMS, STAGES
+from pilot_run import ARMS, STAGES
 
 
 def trials():
@@ -16,7 +16,7 @@ def trials():
              stages={s: dict(seconds=1, outcome="interrupted" if s=="interrupt" else "exited",
                              telemetry=dict(input_tokens=7 if arm=="ledger" else 9, output_tokens=1))
                      for s in STAGES})
-        for task in TASKS for arm in DEFAULT_ARMS
+        for task in TASKS for arm in ARMS
     ]
 
 

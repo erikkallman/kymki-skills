@@ -27,10 +27,6 @@ ARMS = {
         "The pilot launches a fresh agent for each stage."
     ),
 }
-ARMS["recipe"] = ARMS["ledger"]  # The same prompt. Only toolkit/SKILL.md differs.
-DEFAULT_ARMS = ("cold", "notes", "ledger")
-RECIPE = HERE / "save_recipe.md"
-RECIPE_COMES_BEFORE = "## Order the questions before you check any of them\n"
 STAGES = ("build", "interrupt", "resume")
 BLOCK_FAULTS = {
     "provider_unavailable": "provider limit interrupted the pilot",
@@ -62,16 +58,6 @@ def prompt(fixture, arm, stage, metered_interrupt=False):
     return "\n".join(lines) + "\n"
 
 
-def skill_text(arm):
-    text = (ROOT / "SKILL.md").read_text(encoding="utf-8")
-    if arm != "recipe":
-        return text
-    if text.count(RECIPE_COMES_BEFORE) != 1:
-        raise ValueError("SKILL.md has no single place for the recipe")
-    recipe = RECIPE.read_text(encoding="utf-8")
-    return text.replace(RECIPE_COMES_BEFORE, recipe + "\n" + RECIPE_COMES_BEFORE)
-
-
 def prepare(work, fixture, arm, stage, previous):
     work.mkdir()
     handoff = work / "handoff"
@@ -82,11 +68,11 @@ def prepare(work, fixture, arm, stage, previous):
         if original.is_symlink() or any(path.is_symlink() for path in original.rglob("*")):
             raise ValueError("handoff contains a symlink")
         shutil.copytree(original, handoff)
-    if arm in ("ledger", "recipe"):
+    if arm == "ledger":
         toolkit = work / "toolkit"
         toolkit.mkdir()
         shutil.copytree(ROOT / "ledger", toolkit / "ledger", ignore=shutil.ignore_patterns("__pycache__"))
-        (toolkit / "SKILL.md").write_text(skill_text(arm), encoding="utf-8")
+        shutil.copyfile(ROOT / "SKILL.md", toolkit / "SKILL.md")
     shutil.copyfile(HERE / "pilot_probe.py", work / "probe.py")
     source_dir = work / "sources"
     source_dir.mkdir()
@@ -264,8 +250,7 @@ def run_trial(output, fixture, arm, command, timeout, metered_interrupt):
     return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
 
 
-def run(output, selected, command, seed, timeout, fixture_data, metered_interrupt=False,
-        arms=DEFAULT_ARMS):
+def run(output, selected, command, seed, timeout, fixture_data, metered_interrupt=False, arms=ARMS):
     order = [arm for arm in ARMS if arm in arms]
     random.Random(seed).shuffle(order)
     schedule = [order[index % len(order):] + order[:index % len(order)]
@@ -310,7 +295,7 @@ def main():
     parser.add_argument("--fixtures-file", type=Path, default=FIXTURES_PATH)
     parser.add_argument("--fixture", action="append")
     parser.add_argument("--arm", action="append", choices=list(ARMS),
-                        help="run only this arm; repeat for more (default: %s)" % ", ".join(DEFAULT_ARMS))
+                        help="run only this arm; repeat for more (default: all)")
     parser.add_argument("--seed", type=int, default=4818)
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--metered-interrupt", action="store_true",
@@ -332,7 +317,7 @@ def main():
     selected = select_fixtures(parser, available, args.fixture)
     trials = run(
         args.output.resolve(), selected, command, args.seed, args.timeout, fixture_data,
-        args.metered_interrupt, args.arm or DEFAULT_ARMS,
+        args.metered_interrupt, args.arm or ARMS,
     )
     for trial in trials:
         if trial["block_outcome"] in BLOCK_FAULTS:

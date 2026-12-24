@@ -182,7 +182,7 @@ class Trial(unittest.TestCase):
             stand_in.chmod(0o755)
             output = Path(tmp) / "pilot"
             subprocess.run(
-                [sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver", "--arm", "recipe",
+                [sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver", "--arm", "ledger",
                  "--output", str(output), "--timeout", "10", "--", sys.executable,
                  str(BENCH / "pilot_claude.py"), "--claude", str(stand_in), "--model", "claude-test"],
                 check=True, timeout=45)
