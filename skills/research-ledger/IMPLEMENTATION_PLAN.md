@@ -172,6 +172,7 @@ Ledger failed both cost comparisons. Keep Phase 3 on hold.
 Start by tracing the work needed to save findings and use them again.
 Ledger averaged 79 seconds more than Notes during setup and 38 seconds
 more during resume. Retest any improvement on fresh tasks.
+The [trace plan of 2026-12-24](TRACE-2026-12-24.md) covers this work.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
