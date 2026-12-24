@@ -1111,6 +1111,8 @@ class Ledger(Projections):
                 % proof.get("kind")
             )
         check_timeout(timeout)
+        check_proof("execution", proof.get("body"), proof.get("horizon_days"))
+        self._require_watched(proof["body"])
         if isolated:
             self.review_execution("execution", proof["body"], cwd=cwd, timeout=timeout, isolated=True)
         claim = self.record(
@@ -1431,6 +1433,21 @@ class Ledger(Projections):
             cache=self._env_cache, recorded_tools=recorded_tools,
         )
 
+    def _require_watched(self, body) -> None:
+        """Refuse a Proof that watches a path which is not there.
+
+        A run once recorded such a path as missing and passed. It then stayed
+        fresh whatever the source did, because missing still matched missing.
+        """
+        folder = self._path.parent.resolve()
+        gone = [str(path) for path in body.get("watch", ())
+                if not ((folder / str(path)).is_file() or (folder / str(path)).is_dir())]
+        if gone:
+            raise Invalid(
+                "watch names %s, which is not in %s; watched paths start from the ledger's "
+                "folder, and --cwd does not move them" % (", ".join(gone), folder)
+            )
+
     def review_execution(self, kind, body, cwd=None, timeout=None, *, isolated=False, **scope):
         if kind != "execution":
             raise Invalid("only an execution proof can run")
@@ -1444,6 +1461,7 @@ class Ledger(Projections):
                            proof_body=body, **scope)
             payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
             return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
+        self._require_watched(body)
         try:
             watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
         except WatchTooLarge as error:
@@ -1481,6 +1499,7 @@ class Ledger(Projections):
         check_timeout(timeout)
         check_timeout(body.get("timeout_seconds"))
         timeout = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
+        self._require_watched(body)
         work_dir = Path(cwd) if cwd else self._path.parent
         sandbox = None
         if isolated:

@@ -40,6 +40,13 @@ hashed, a directory is hashed whole with its names, dot-entries are skipped, and
 a path holding more than 500 files is refused rather than silently watching a
 build tree.
 
+A watched path has to exist. Until 2026-12-24 a path that was not there went in
+as `missing`, the Run passed, and it stayed fresh whatever the source did,
+because missing still matched missing. This happened to anyone who ran a Proof
+with `--cwd` and wrote the path from that folder: watched paths start from the
+ledger's folder. The store now refuses the Run before it writes anything. Runs
+already saved that way keep their state.
+
 ## Consequences
 
 - Every Run written under the old digest shape reads Stale once. The real store's

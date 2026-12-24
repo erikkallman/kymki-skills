@@ -441,6 +441,73 @@ class PinnedCode(RunCase):
         self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
 
 
+class WatchedFiles(RunCase):
+    """A Proof that watches a missing file would pass and never go stale."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = Path(self.dir.name)
+        self.source = self.folder / "source.json"
+        self.source.write_text("9")
+
+    def watching(self, path):
+        return self.execution([sys.executable, "-c", "print(9)"], watch=[path])
+
+    def assertRefuses(self, call):
+        with patch("ledger.store.execute", side_effect=AssertionError("ran a command")):
+            with self.assertRaises(Invalid) as caught:
+                call()
+        return str(caught.exception)
+
+    def test_a_missing_path_is_refused_and_the_folder_is_named(self):
+        proof = self.record(self.watching("nowhere.json"))
+        message = self.assertRefuses(lambda: self.led.run(proof, agent="agent-1", session="s1"))
+        self.assertIn("nowhere.json", message)
+        self.assertIn(str(self.folder.resolve()), message)
+        self.assertEqual(self.led.runs(proof), [])
+        self.assertEqual(self.led.count("leases"), 0)
+
+    def test_a_preview_refuses_a_missing_path_too(self):
+        body = self.watching("nowhere.json")["body"]
+        self.assertRefuses(lambda: self.led.review_execution("execution", body))
+
+    def test_a_path_that_exists_only_under_cwd_is_refused(self):
+        elsewhere = self.folder / "work"
+        elsewhere.mkdir()
+        (elsewhere / "local.json").write_text("9")
+        proof = self.record(self.watching("local.json"))
+        self.assertRefuses(
+            lambda: self.led.run(proof, agent="agent-1", session="s1", cwd=elsewhere))
+
+    def test_observe_refuses_before_it_writes_and_keeps_the_search_token(self):
+        body = "the largest value is 9"
+        token = self.led.search(body, agent="agent-1", session="s1")["token"]
+
+        def observe(path):
+            return self.led.observe(
+                form="prose", body=body, falsifier="a larger value", names=["source.json"],
+                proof=self.watching(path),
+                relevance={"hypothesis": self.hid, "direction": "supports"},
+                agent="agent-1", session="s1", token=token)
+
+        self.assertRefuses(lambda: observe("nowhere.json"))
+        self.assertEqual(self.led.count("claims"), 0)
+        self.assertEqual(observe("source.json")["run"]["verdict"], "pass")
+
+    def test_a_changed_source_makes_the_run_stale(self):
+        proof = self.record(self.watching("source.json"))
+        run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+        self.source.write_text("50")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
+
+    def test_a_run_saved_before_this_rule_keeps_its_state(self):
+        proof = self.record(self.watching("nowhere.json"))
+        with patch.object(Ledger, "_require_watched"):
+            run = self.led.run(proof, agent="agent-1", session="s1")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+
+
 class TheStoreHoldsTheComparison(RunCase):
     """The pattern a real store showed, written so the store keeps the number.
 
