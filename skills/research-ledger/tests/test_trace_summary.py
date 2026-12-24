@@ -1,0 +1,191 @@
+"""Check how a session log becomes labelled steps."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+BENCH = Path(__file__).resolve().parents[1] / "bench"
+sys.path.insert(0, str(BENCH))
+
+from trace_summary import command_text, compare, label, ledger_calls, read_run, summarize_session
+
+
+LEDGER = "PYTHONPATH=toolkit python3 -m ledger --db handoff/research.db"
+
+
+def command(text):
+    return {"type": "command_execution", "command": f"/bin/bash -c '{text}'"}
+
+
+def start(at, name, text="true"):
+    return {"type": "item.started", "at_ms": at, "item": {"id": name, **command(text)}}
+
+
+def finish(at, name, text="true", output="", exit_code=0):
+    return {"type": "item.completed", "at_ms": at, "item": {
+        "id": name, **command(text), "output": output, "exit_code": exit_code}}
+
+
+def response(at, tokens=10):
+    return {"type": "response.completed", "at_ms": at, "usage": {
+        "input_tokens": tokens, "cached_input_tokens": 0, "output_tokens": 1,
+        "reasoning_output_tokens": 0}}
+
+
+OPEN = {"type": "thread.started", "at_ms": 1000}
+
+
+class Labels(unittest.TestCase):
+    def test_label_names_the_work_a_command_does(self):
+        cases = {
+            "cat toolkit/SKILL.md": "skill",
+            f"{LEDGER} observe --help": "help",
+            "sed -n 1,90p toolkit/ledger/cli.py": "ledger_source",
+            f"{LEDGER} list": "ledger_read",
+            f"{LEDGER} --agent a --session s dossier h_1": "ledger_read",
+            f"{LEDGER} --agent a --session s search x && {LEDGER} record --from c.json": "ledger_write",
+            f"{LEDGER} --trusted-local observe --from handoff/claim.json": "ledger_write",
+            "cat handoff/notes.md": "handoff_read",
+            "cat >> handoff/notes.md <<EOF": "handoff_write",
+            "cp sources/policy.json handoff/policy.json": "handoff_write",
+            "cat sources/history.json": "task",
+        }
+        for text, expected in cases.items():
+            with self.subTest(command=text):
+                self.assertEqual(label(command(text)), expected)
+
+    def test_label_reads_the_path_of_a_file_change(self):
+        for path, expected in (("/work/handoff/notes.md", "handoff_write"),
+                               ("/work/answer.json", "task")):
+            with self.subTest(path=path):
+                self.assertEqual(label({"type": "file_change", "paths": [path]}), expected)
+
+    def test_label_reads_ledger_calls_inside_a_python_script(self):
+        text = ("PYTHONPATH=toolkit python3 - <<PY\n"
+                'base = ["python3", "-m", "ledger", "--db", "handoff/research.db"]\n'
+                'token = ledger("search", "x")["token"]\n'
+                'ledger("record", "--from", "c.json")\nprint(row["status"])\nPY')
+        for quoted in (text, text.replace('"', '\\"')):
+            with self.subTest(command=quoted):
+                self.assertEqual(ledger_calls(command_text(command(quoted))), ["search", "record"])
+                self.assertEqual(label(command(quoted)), "ledger_write")
+
+
+class Sessions(unittest.TestCase):
+    def summarize(self, events, seconds):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "stdout.log"
+            path.write_text("\n".join(map(json.dumps, events)) + "\n{")
+            return summarize_session(path, seconds)
+
+    def test_parts_of_a_session_add_up_to_its_length(self):
+        row = self.summarize([
+            OPEN,
+            response(3000),
+            start(3000, "i1", "cat toolkit/SKILL.md"),
+            finish(3100, "i1", "cat toolkit/SKILL.md"),
+            response(6000),
+            start(6000, "i2", f"{LEDGER} list"),
+            finish(6500, "i2", f"{LEDGER} list"),
+            response(8500),
+            {"type": "turn.completed", "at_ms": 8500},
+        ], 9.0)
+        self.assertEqual(row["labels"]["skill"]["seconds"], 2.1)
+        self.assertEqual(row["labels"]["ledger_read"]["seconds"], 3.4)
+        self.assertEqual(row["closing_seconds"], 2.0)
+        self.assertEqual(row["startup_seconds"], 1.5)
+        self.assertEqual(row["command_seconds"], 0.6)
+        self.assertEqual(row["model_seconds"], 6.9)
+        self.assertEqual(row["responses"], 3)
+
+    def test_overlapping_commands_count_once(self):
+        row = self.summarize([
+            OPEN, start(2000, "i1"), start(2500, "i2"), finish(3000, "i1"), finish(4000, "i2"),
+        ], 3.0)
+        self.assertEqual(row["command_seconds"], 2.0)
+        self.assertEqual(row["labels"]["task"], {
+            "steps": 2, "seconds": 3.0, "output_bytes": 0, "reread_bytes": 0})
+
+    def test_interrupted_command_falls_in_the_closing_time(self):
+        row = self.summarize([OPEN, start(2000, "i1"), finish(3000, "i1"), start(5000, "i2")], 4.0)
+        self.assertEqual(row["closing_seconds"], 2.0)
+        self.assertEqual(row["steps"], 1)
+
+    def test_later_responses_reread_earlier_output(self):
+        row = self.summarize([
+            OPEN, finish(2000, "i1", "cat toolkit/SKILL.md", "x" * 50),
+            response(3000), response(4000),
+        ], 3.0)
+        self.assertEqual(row["labels"]["skill"]["output_bytes"], 50)
+        self.assertEqual(row["labels"]["skill"]["reread_bytes"], 100)
+
+    def test_counts_help_repeats_failures_and_refusals(self):
+        refused = json.dumps({"error": "no proof", "refused": "claim"})
+        row = self.summarize([
+            OPEN,
+            finish(1100, "i1", f"{LEDGER} record --help && {LEDGER} proof --help"),
+            finish(1200, "i2", f"{LEDGER} show c_1"),
+            finish(1300, "i3", f"{LEDGER} show c_1"),
+            finish(1400, "i4", f"{LEDGER} show c_2"),
+            finish(1500, "i5", f"{LEDGER} record --from c.json", refused, 1),
+            finish(1600, "i6", "cat handoff/notes.md"),
+            finish(1700, "i7", "cat handoff/notes.md"),
+        ], 1.0)
+        self.assertEqual(row["help_requests"], 2)
+        self.assertEqual(row["repeated_lookups"], 2)
+        self.assertEqual(row["failed_commands"], 1)
+        self.assertEqual(row["refusals"], 1)
+
+    def test_log_without_times_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no event times"):
+            self.summarize([{"type": "thread.started"}], 1.0)
+
+
+class Runs(unittest.TestCase):
+    def test_read_measures_the_prose_left_in_the_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = Path(tmp) / "solver" / "ledger" / "build"
+            handoff = record / "workspace" / "handoff"
+            handoff.mkdir(parents=True)
+            (handoff / "audit.md").write_text("x" * 30)
+            (handoff / "research.db").write_text("x" * 500)
+            (record / "stdout.log").write_text(json.dumps(OPEN))
+            (Path(tmp) / "results.json").write_text(json.dumps([{
+                "fixture": "solver", "arm": "ledger", "block_outcome": "completed",
+                "grade": {"score": 100},
+                "stages": {"build": {"outcome": "exited", "seconds": 1, "telemetry": None}},
+            }]))
+            row, = read_run(Path(tmp))
+        self.assertEqual(row["prose_bytes"], 30)
+
+
+class Comparison(unittest.TestCase):
+    def test_compare_finds_where_the_extra_time_goes(self):
+        def row(fixture, arm, seconds):
+            return {"fixture": fixture, "arm": arm, "stage": "build", "seconds": sum(seconds.values()),
+                    "startup_seconds": 0, "closing_seconds": 0, "command_seconds": 1,
+                    "labels": {name: {"seconds": value, "steps": 1} for name, value in seconds.items()}}
+        result = compare([
+            row("a", "notes", {"task": 10}), row("a", "ledger", {"task": 11, "skill": 4}),
+            row("b", "notes", {"task": 10}), row("b", "ledger", {"task": 10, "skill": 2, "help": 3}),
+        ])
+        self.assertEqual(result["extra_seconds"], 10)
+        self.assertEqual(result["by_label"], {"skill": 6, "help": 3, "task": 1})
+        self.assertEqual(result["by_task"]["b"], {"help": 3, "skill": 2, "task": 0})
+
+    def test_command_line_compares_a_saved_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "rows.json"
+            path.write_text("[]")
+            done = subprocess.run([sys.executable, str(BENCH / "trace_summary.py"), "compare", str(path)],
+                                  capture_output=True, text=True)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("no sessions", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
