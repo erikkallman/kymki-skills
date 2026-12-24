@@ -567,12 +567,19 @@ class Ledger(Projections):
     def create(cls, path) -> "Ledger":
         path = Path(path)
         connection = cls._connect(path)
-        connection.executescript(SCHEMA)
-        connection.executescript(_guards())
-        connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, %s)" % STAMP,
-            (SCHEMA_VERSION,),
-        )
+        try:
+            # One transaction. A commit per statement flushes the disk each
+            # time, which took 6 seconds on a spinning disk, and a crash
+            # between two of them left a store that could not be opened.
+            connection.executescript("BEGIN IMMEDIATE;\n" + SCHEMA + _guards())
+            connection.execute(
+                "INSERT INTO schema_migrations(version, applied_at) VALUES (?, %s)" % STAMP,
+                (SCHEMA_VERSION,),
+            )
+            connection.execute("COMMIT")
+        except BaseException:
+            connection.close()  # Closing rolls back what was not committed.
+            raise
         return cls(connection, path)
 
     @classmethod

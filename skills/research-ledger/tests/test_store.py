@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -99,6 +100,32 @@ class LedgerCase(unittest.TestCase):
             session="s1",
             token=token,
         )
+
+
+class Creation(unittest.TestCase):
+    def test_an_interrupted_creation_can_be_run_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ledger.db"
+            with patch("ledger.store._guards", return_value="CREATE nonsense;"):
+                with self.assertRaises(sqlite3.OperationalError):
+                    Ledger.create(path)
+            Ledger.create(path).close()
+            led = Ledger.open(path)
+            self.assertEqual(led.count("hypotheses"), 0)
+            led.close()
+
+    def test_creating_over_a_ledger_keeps_what_it_holds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "ledger.db"
+            led = Ledger.create(path)
+            led.add_hypothesis(statement="a beats b", falsifier="b beats a",
+                               agent="agent-1", session="s1")
+            led.close()
+            with self.assertRaises(sqlite3.OperationalError):
+                Ledger.create(path)
+            led = Ledger.open(path)
+            self.assertEqual(led.count("hypotheses"), 1)
+            led.close()
 
 
 class Identity(LedgerCase):
