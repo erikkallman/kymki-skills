@@ -248,8 +248,8 @@ def run_trial(output, fixture, arm, command, timeout, metered_interrupt):
     return {"fixture": fixture["id"], "arm": arm, "stages": stages, "report": report}
 
 
-def run(output, selected, command, seed, timeout, fixture_data, metered_interrupt=False):
-    order = list(ARMS)
+def run(output, selected, command, seed, timeout, fixture_data, metered_interrupt=False, arms=ARMS):
+    order = [arm for arm in ARMS if arm in arms]
     random.Random(seed).shuffle(order)
     schedule = [order[index % len(order):] + order[:index % len(order)]
                 for index in range(len(selected))]
@@ -265,10 +265,10 @@ def run(output, selected, command, seed, timeout, fixture_data, metered_interrup
     }
     dump(output / "manifest.json", manifest)
     trials = []
-    for fixture, arms in zip(selected, schedule):
+    for fixture, block_arms in zip(selected, schedule):
         block = []
         fault = None
-        for arm in arms:
+        for arm in block_arms:
             trial = run_trial(output, fixture, arm, command, timeout, metered_interrupt)
             block.append(trial)
             fault = next((stage["outcome"] for stage in trial["stages"].values()
@@ -292,6 +292,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="directory that does not exist")
     parser.add_argument("--fixtures-file", type=Path, default=FIXTURES_PATH)
     parser.add_argument("--fixture", action="append")
+    parser.add_argument("--arm", action="append", choices=list(ARMS),
+                        help="run only this arm; repeat for more (default: all)")
     parser.add_argument("--seed", type=int, default=4818)
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--metered-interrupt", action="store_true",
@@ -313,7 +315,7 @@ def main():
     selected = select_fixtures(parser, available, args.fixture)
     trials = run(
         args.output.resolve(), selected, command, args.seed, args.timeout, fixture_data,
-        args.metered_interrupt,
+        args.metered_interrupt, args.arm or ARMS,
     )
     for trial in trials:
         if trial["block_outcome"] in BLOCK_FAULTS:

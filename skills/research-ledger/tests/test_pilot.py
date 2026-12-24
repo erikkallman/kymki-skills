@@ -224,6 +224,68 @@ signal.pause()
             self.assertEqual(partial["completed_commands"], 1)
             self.assertEqual(partial["completed_command_duration_ms"], 17)
 
+    def test_trace_logs_times_output_and_usage_for_each_response(self):
+        events = io.StringIO()
+        client = Client(None, trace=True)
+        with redirect_stdout(events):
+            client.handle({
+                "method": "item/started",
+                "params": {"startedAtMs": 1000, "item": {
+                    "id": "i1", "type": "commandExecution", "command": "true"}},
+            })
+            client.handle({
+                "method": "item/completed",
+                "params": {"completedAtMs": 1090, "item": {
+                    "id": "i1", "type": "commandExecution", "command": "true",
+                    "durationMs": 0, "exitCode": 0, "aggregatedOutput": "saved"}},
+            })
+            client.handle({
+                "method": "item/completed",
+                "params": {"completedAtMs": 1200, "item": {
+                    "id": "i2", "type": "fileChange", "changes": [{"path": "handoff/notes.md"}]}},
+            })
+            client.handle({
+                "method": "rawResponse/completed",
+                "params": {"responseId": "r1", "usage": {
+                    "inputTokens": 40, "cachedInputTokens": 30, "outputTokens": 5,
+                    "reasoningOutputTokens": 2, "totalTokens": 45}},
+            })
+        started, finished, change, response = map(json.loads, events.getvalue().splitlines())
+        self.assertEqual(started["item"]["codex_at_ms"], 1000)
+        self.assertEqual(finished["item"]["codex_at_ms"], 1090)
+        self.assertEqual(finished["item"]["output"], "saved")
+        self.assertEqual(change["item"]["paths"], ["handoff/notes.md"])
+        self.assertEqual(response["usage"], {
+            "input_tokens": 40, "cached_input_tokens": 30, "output_tokens": 5,
+            "reasoning_output_tokens": 2,
+        })
+        self.assertTrue(all(type(event["at_ms"]) is int
+                            for event in (started, finished, change, response)))
+
+    def test_untraced_log_omits_command_output(self):
+        events = io.StringIO()
+        with redirect_stdout(events):
+            Client(None).handle({
+                "method": "item/completed",
+                "params": {"item": {"id": "i1", "type": "commandExecution",
+                                    "command": "true", "aggregatedOutput": "private"}},
+            })
+        self.assertNotIn("private", events.getvalue())
+
+    def test_launcher_runs_only_the_chosen_arms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "pilot"
+            subprocess.run(
+                [sys.executable, str(BENCH / "pilot_run.py"), "--fixture", "solver",
+                 "--arm", "ledger", "--arm", "notes", "--output", str(output),
+                 "--timeout", "8", "--", sys.executable, str(Path(__file__).resolve()),
+                 "--fake-driver"],
+                check=True, timeout=45,
+            )
+            trials = json.loads((output / "results.json").read_text())
+            self.assertEqual({row["arm"] for row in trials}, {"notes", "ledger"})
+            self.assertTrue(all(row["grade"]["score"] == 100 for row in trials))
+
     def test_missing_codex_host_invalidates_even_a_completed_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / "pilot"

@@ -3,6 +3,7 @@
 import json
 import re
 import subprocess
+import time
 
 
 TOOL_TYPES = {
@@ -28,16 +29,26 @@ RECHECK_TOOL = {
 
 
 def emit(kind, **fields):
-    print(json.dumps({"type": kind, **fields}), flush=True)
+    print(json.dumps({"type": kind, "at_ms": time.time_ns() // 1_000_000, **fields}), flush=True)
 
 
-def usage_breakdown(params):
-    total = params["tokenUsage"]["total"]
+def usage_breakdown(total):
     return {
         "input_tokens": total["inputTokens"],
         "output_tokens": total["outputTokens"],
         "cached_input_tokens": total["cachedInputTokens"],
     }
+
+
+def trace_fields(params):
+    """Keep what a trace needs. Command output stays in the private log."""
+    item = params["item"]
+    fields = {"codex_at_ms": params.get("completedAtMs", params.get("startedAtMs"))}
+    if item["type"] == "commandExecution":
+        fields["output"] = item.get("aggregatedOutput") or ""
+    elif item["type"] == "fileChange":
+        fields["paths"] = [change["path"] for change in item["changes"]]
+    return fields
 
 
 class BarrierMeter:
@@ -106,8 +117,9 @@ class BarrierMeter:
 
 
 class Client:
-    def __init__(self, process):
+    def __init__(self, process, trace=False):
         self.process = process
+        self.trace = trace
         self.next_id = 0
         self.usage = None
         self.turn_status = None
@@ -143,7 +155,7 @@ class Client:
         if method and "id" in event:
             raise RuntimeError(f"unexpected Codex client request: {method}")
         if method == "thread/tokenUsage/updated":
-            self.usage = usage_breakdown(params)
+            self.usage = usage_breakdown(params["tokenUsage"]["total"])
             emit("usage.updated", usage=self.usage)
         elif method in ("item/started", "item/completed"):
             item = params["item"]
@@ -152,7 +164,13 @@ class Client:
                 emit(method.replace("/", "."), item={
                     "id": item["id"], "type": kind, "command": item.get("command"),
                     "duration_ms": item.get("durationMs"), "exit_code": item.get("exitCode"),
+                    **(trace_fields(params) if self.trace else {}),
                 })
+        elif method == "rawResponse/completed" and self.trace:
+            usage = params.get("usage")
+            emit("response.completed", usage=usage and {
+                **usage_breakdown(usage), "reasoning_output_tokens": usage["reasoningOutputTokens"],
+            })
         elif method == "turn/completed":
             turn = params["turn"]
             self.turn_status = turn["status"]
@@ -189,7 +207,7 @@ def disabled_servers(codex):
     return overrides
 
 
-def run(codex, cwd, config, model, prompt, check_only=False, meter_path=None):
+def run(codex, cwd, config, model, prompt, check_only=False, meter_path=None, trace=False):
     config = [*config, *disabled_servers(codex), "-c", "features.plugins=false",
               "-c", "features.hooks=false", "-c", "features.memories=false",
               "-c", "agents.enabled=false", "-c", "allow_login_shell=false",
@@ -201,17 +219,19 @@ def run(codex, cwd, config, model, prompt, check_only=False, meter_path=None):
         cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
     ) as process:
         try:
-            client = Client(process)
+            client = Client(process, trace)
             identity = client.request("initialize", {
                 "clientInfo": {"name": "research_ledger_pilot", "version": "0.1.0"},
-                "capabilities": {"experimentalApi": meter_path is not None},
+                "capabilities": {"experimentalApi": trace or meter_path is not None},
             })
             client.send({"method": "initialized"})
             opts = {"cwd": str(cwd), "ephemeral": True, "approvalPolicy": "never"}
             if model:
                 opts["model"] = model
+            if trace or meter_path is not None:
+                opts["experimentalRawEvents"] = True
             if meter_path is not None:
-                opts.update(experimentalRawEvents=True, dynamicTools=[RECHECK_TOOL])
+                opts["dynamicTools"] = [RECHECK_TOOL]
             thread = client.request("thread/start", opts)
             if thread["approvalPolicy"] != "never" or thread.get("instructionSources"):
                 raise RuntimeError("pilot app-server inherited approval prompts or instruction sources")

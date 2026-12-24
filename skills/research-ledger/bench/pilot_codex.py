@@ -65,6 +65,8 @@ def main():
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--model")
     parser.add_argument("--app-server", action="store_true", help="stream incremental usage")
+    parser.add_argument("--trace", action="store_true",
+                        help="log command output and the usage of each model response")
     parser.add_argument("--check-only", action="store_true")
     args = parser.parse_args()
     work = Path.cwd().resolve()
@@ -74,6 +76,8 @@ def main():
         parser.error("run this adapter from a prepared pilot workspace")
     if meter_path and (not args.app_server or stage != "interrupt"):
         parser.error("metered interruption requires the app-server adapter")
+    if args.trace and not args.app_server:
+        parser.error("tracing requires the app-server adapter")
     codex = shutil.which(args.codex)
     if codex is None:
         parser.error(f"Codex executable not found: {args.codex}")
@@ -87,7 +91,7 @@ def main():
             return pilot_app_server.run(
                 args.codex, work, config, args.model,
                 "" if args.check_only else sys.stdin.read(), check_only=args.check_only,
-                meter_path=Path(meter_path) if meter_path else None,
+                meter_path=Path(meter_path) if meter_path else None, trace=args.trace,
             )
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             sys.exit(f"pilot app-server failed: {error}")
