@@ -18,6 +18,17 @@ keeps the ledger independently usable and places research control in a
 proposed sibling component. Preserve the Claim–Proof–Run split, append-only
 history, same-machine concurrency and crash recovery.
 
+### What the ledger is for
+
+The user set this goal on 2026-12-25. The ledger does not have to be faster
+than notes. It has to make findings more accurate, transparent, traceable and
+reusable, with a structure that agents can use easily.
+
+Quality now decides what we build next. Time and tokens are reported as a cost.
+This replaces the cost gate below for new work. Earlier results keep the gate
+they were judged by. The [plan of 2026-12-25](HARD_TASKS_PLAN-2026-12-25.md)
+tests this goal on harder tasks.
+
 ### What Cold, Notes and Ledger compare
 
 Cold, Notes and Ledger are three ways to resume the same research task.
@@ -177,6 +188,9 @@ first. That alone will not pass the cost gate.
 The [experiment of 2026-12-24](SAVE_PLAN-2026-12-24.md#results-with-claude-2026-12-24)
 ran with Claude. A short worked example cut Ledger's time to 0.83 of what it was.
 It is now in the skill. Ledger still takes 1.59 times as long as Notes.
+Cost no longer decides, by the [goal of 2026-12-25](#what-the-ledger-is-for).
+The [harder tasks](HARD_TASKS_PLAN-2026-12-25.md) decide whether Phase 3 starts.
+The `save` command is not planned.
 
 `show`, `bears`, `rephrase`, `contradict`, `supersede`, lease
 inspection and accurate paginated `list` already ship. The Dossier already
@@ -254,7 +268,8 @@ operation timings. The paired evaluation measures the full workflow.
 
 ### Phase 3 — Prototype coordination beside the ledger
 
-**Status** — Planned. Start once the standalone ledger passes Phase 2.
+**Status** — Planned. Start if Ledger beats both kinds of notes on the
+[harder tasks](HARD_TASKS_PLAN-2026-12-25.md#how-the-result-picks-the-next-step).
 
 Build a coordinator that picks ready work, saves results and resumes after
 interruption. Start with one objective, explicit acceptance and stop rules,

@@ -124,6 +124,10 @@ family alongside paired medians and a 95% paired bootstrap interval
 (10,000 resamples within families, seed 4818). The interval describes
 variation within this benchmark.
 
+The cost gate below applies to runs before 2026-12-25. The
+[plan for harder tasks](HARD_TASKS_PLAN-2026-12-25.md) sets its own measures and
+decides on quality. It reports cost.
+
 Use these proposed thresholds. Review and freeze them before collecting
 scored results.
 
