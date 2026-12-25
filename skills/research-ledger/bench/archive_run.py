@@ -22,6 +22,9 @@ METHODS = {
     "cold": None,
     "notes": "Keep your findings in handoff/notes.md, in your own words and layout. "
              "You may save other files in handoff/ too.",
+    "saved": "Keep your findings in handoff/notes.md, in your own words and layout. "
+             "Save every item you get, word for word, in handoff/items/. "
+             "You may save other files in handoff/ too.",
     "table": "Keep your findings in handoff/findings.md. It holds one Markdown table with a row for each "
              "finding and these columns: finding, value, evidence with revisions, how to check it, state, "
              "what it rests on. You may save other files in handoff/ too.",

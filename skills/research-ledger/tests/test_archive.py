@@ -316,23 +316,32 @@ class DeskRules(unittest.TestCase):
             self.assertIsNone(desk.ask(task["questions"]["Q9"]["items"][0], 100))
 
 
+HANDOFFS = ("notes", "saved", "table", "ledger")
+
+
 class Instructions(unittest.TestCase):
     def test_no_session_hears_what_changed_or_comes_later(self):
         for task in TASKS:
             for session in SESSIONS[:2]:
                 text = task_text(task, session) + "".join(
-                    prompt(method, session) for method in ("notes", "table", "ledger"))
+                    prompt(method, session) for method in HANDOFFS)
                 for word in ("withdraw", "invalid", "revoke", "dropped", "Q10", "notice"):
                     self.assertNotIn(word, text)
             self.assertNotIn("Q6", task_text(task, "survey"))
-            for method in ("notes", "table", "ledger"):
+            for method in HANDOFFS:
                 for word in ("withdraw", "invalid", "notice"):
                     self.assertNotIn(word, prompt(method, "report"))
 
     def test_every_method_hears_the_same_goal_and_work(self):
         for session in SESSIONS:
-            texts = [prompt(method, session).split("\n\n") for method in ("notes", "table", "ledger")]
+            texts = [prompt(method, session).split("\n\n") for method in HANDOFFS]
             self.assertEqual(len({(text[0], text[2]) for text in texts}), 1)
+
+    def test_saved_differs_from_notes_by_one_sentence(self):
+        for session in SESSIONS:
+            extra = " Save every item you get, word for word, in handoff/items/."
+            self.assertIn(extra, prompt("saved", session))
+            self.assertEqual(prompt("saved", session).replace(extra, ""), prompt("notes", session))
 
 
 def scripted_agent():

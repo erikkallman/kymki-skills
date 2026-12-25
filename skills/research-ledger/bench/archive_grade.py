@@ -139,7 +139,8 @@ def main():
                for result in json.loads((run / "results.json").read_text(encoding="utf-8")) if result["valid"]]
     rows = [grade(result, tasks[result["task"]]) for result in results]
     methods = list(dict.fromkeys(row["method"] for row in rows))
-    pairs = [(one, other) for one, other in (("ledger", "notes"), ("ledger", "table"), ("table", "notes"))
+    pairs = [(one, other) for one, other in (("ledger", "notes"), ("ledger", "saved"), ("ledger", "table"),
+                                          ("saved", "notes"), ("table", "notes"))
              if one in methods and other in methods]
     print(json.dumps({
         "methods": {name: totals([row for row in rows if row["method"] == name]) for name in methods},

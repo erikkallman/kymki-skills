@@ -125,6 +125,7 @@ families from a seed, with the answer key.
 | Method | What it keeps | What it shows |
 | --- | --- | --- |
 | Notes | Free Markdown, and any files it saves | What an agent does by itself |
+| Saved | Notes, plus one sentence: save every item word for word in `handoff/items/` | Whether saving the evidence is what helps. Added on 2026-12-25 |
 | Structured notes | A Markdown table: finding, value, evidence with revision, how to check it, state, what it rests on | What the structure adds |
 | Ledger | The ledger and its Artifacts | What the program adds to the structure |
 
@@ -326,6 +327,25 @@ cut. We fixed that after the run.
 **One fault in the ledger, now fixed.** Eight of its nine refusals came from watched
 paths. A Proof ran from the folder in `--cwd`, but its watched paths started from
 the ledger's folder. Both now start where the command runs.
+
+## Does saving every item explain the lead?
+
+Written on 2026-12-25 before the run. The method `saved` runs once on the same four
+tasks of round 3: 16 sessions, Claude Sonnet 5.6, effort `medium`. It differs from
+Notes by one sentence. How we read the result:
+
+| Solid findings, of 48 | What we conclude |
+| --- | --- |
+| 46 to 48 | Saving the evidence explains the ledger's lead on these tasks. The program adds nothing here that this test can see |
+| 45 | We cannot tell |
+| 44 or fewer | Saving alone does not explain the lead |
+
+Check first that the agents did save the items. If they did not, the run says
+nothing about saving.
+
+One thing differs from the earlier runs. The desk now ends session 2 early in every
+run, where it did so in three of the four ledger runs. So the test is a little
+harder for `saved`, not easier.
 
 ## Rules for the run
 
