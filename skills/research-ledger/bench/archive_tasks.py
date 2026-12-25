@@ -97,6 +97,8 @@ def fitting(family, fate, draw):
     """
     for _ in range(400):
         kind, traits = family.rng.choice(family.kinds), draw()
+        if fate == "near" and kind in family.plain:
+            continue
         if fate != "clear":
             traits.update(family.aimed(kind))
         if any(family.hit(each, traits) for each in family.kinds) == (fate == "withdrawn"):
@@ -110,16 +112,24 @@ class Measurements:
     cases = "cold-start full-load step-change brown-out".split()
     rigs, versions = ("R1", "R2", "R3", "R4"), ("4.0", "4.1", "4.2")
     people = "Aho Berg Costa Dunn Eriksen".split()
-    notes = ("Second attempt after a blown fuse.", "The room was 21 degrees.", "No alarms.",
-             "The door stood open for a minute.", "Cable swapped before the run.",
-             "Load bank warmed up for ten minutes.", "Nothing to report.")
+    probes, batches = ("P1", "P2", "P3", "P4", "P5"), ("B-11", "B-12", "B-13", "B-14", "B-15")
+    paired, plain = ("rig", "operator", "version"), ("probe", "batch")
+    asks = {"rig": "come from rig {}", "operator": "come from readings that {} took",
+            "probe": "were read with probe {}", "batch": "used boards from batch {}"}
+    notes = ("Second attempt after a blown fuse.", "No alarms.", "The door stood open for a minute.",
+             "Cable swapped before the run.", "Load bank warmed up for ten minutes.",
+             "The fan was loud but steady.", "Somebody moved the bench last night.",
+             "The display flickered once.", "Printed a copy for the wall.", "Coffee machine broken again.",
+             "The first trigger missed, so I armed it twice.", "Ran right after lunch.")
 
     def __init__(self, rng):
         self.rng = rng
-        self.kinds = rng.sample(("rig", "operator", "version"), 2)
-        self.turns = {kind: date(2026, 3, rng.randint(11, 18)) for kind in ("rig", "operator")}
-        (self.rig, self.other_rig), self.person = rng.sample(self.rigs, 2), rng.choice(self.people)
-        self.version = rng.choice(self.versions)
+        self.kinds = [rng.choice(self.paired), rng.choice(self.plain)]
+        rng.shuffle(self.kinds)
+        self.turn = date(2026, 3, rng.randint(11, 18))
+        self.named = {"rig": rng.choice(self.rigs), "operator": rng.choice(self.people),
+                      "version": rng.choice(self.versions), "probe": rng.choice(self.probes),
+                      "batch": rng.choice(self.batches)}
 
     def subjects(self):
         """Three controllers on one case, and other pairs."""
@@ -151,38 +161,47 @@ class Measurements:
         pick = self.rng.choice
         return [fitting(self, fate, lambda: {
             "rig": pick(self.rigs), "operator": pick(self.people), "version": pick(self.versions),
-            "day": date(2026, 3, self.rng.randint(2, 27)).isoformat()}) for fate in fates]
+            "probe": pick(self.probes), "batch": pick(self.batches), "day": date(2026, 3, self.rng.randint(2, 27)).isoformat()}) for fate in fates]
 
     def aimed(self, kind):
         """What an item shares with everything that one notice names."""
-        return {"rig": {"rig": self.rig}, "operator": {"operator": self.person},
-                "version": {"rig": self.other_rig}}[kind]
+        return {"rig": self.named["rig"]} if kind == "version" else {kind: self.named[kind]}
 
     def hit(self, kind, traits):
-        if kind == "version":
-            return traits["rig"] == self.other_rig and traits["version"] == self.version
-        early = traits["day"] < self.turns[kind].isoformat()
-        return traits[kind] == self.aimed(kind)[kind] and early == (kind == "rig")
+        if any(traits[name] != value for name, value in self.aimed(kind).items()):
+            return False
+        early = traits["day"] < self.turn.isoformat()
+        return {"rig": early, "operator": not early,
+                "version": traits["version"] == self.named["version"]}.get(kind, True)
 
     def notice(self, kind):
+        named, turn = self.named, spoken(self.turn)
         what, why = {
-            "rig": (f"All readings from rig {self.rig} before {spoken(self.turns['rig'])} are invalid.",
+            "rig": (f"All readings from rig {named['rig']} before {turn} are invalid.",
                     "Its clock ran fast until we replaced it that morning."),
-            "operator": (f"All readings that {self.person} took on or after "
-                         f"{spoken(self.turns['operator'])} are invalid.",
+            "operator": (f"All readings that {named['operator']} took on or after {turn} are invalid.",
                          "The trigger was set to the wrong edge."),
-            "version": (f"All readings from rig {self.other_rig} with firmware {self.version} are invalid.",
+            "version": (f"All readings from rig {named['rig']} with firmware {named['version']} are invalid.",
                         "That build drops samples on this rig."),
+            "probe": (f"All readings with probe {named['probe']} are invalid.", "It has a cracked tip."),
+            "batch": (f"All readings with boards from batch {named['batch']} are invalid.",
+                      "The supplier used the wrong capacitor."),
         }[kind]
         return f"To everyone who uses the readings.\n{what} {why}\nTreat them as if they were never taken."
 
     def text(self, subject, fact, traits, corrected):
+        rng, value = self.rng, fact["value"]
+        rows = [f"{round(value * step / 8):5d} ms   {100 * 0.62 ** step + rng.uniform(0, 1.5):5.1f} %"
+                for step in range(11)]
         return "\n".join([
             f"Controller {subject[0]}, case {subject[1]}",
-            f"Rig {traits['rig']}, firmware {traits['version']}, operator {traits['operator']}, "
-            f"{spoken(date.fromisoformat(traits['day']))}",
-            f"Settling time: {fact['value']} ms",
-            f"Note: {self.rng.choice(self.notes)}" + (" Corrected entry." if corrected else ""),
+            f"{spoken(date.fromisoformat(traits['day']))}, log by {traits['operator']}",
+            f"Set up on rig {traits['rig']} with firmware {traits['version']}. Boards from batch "
+            f"{traits['batch']}. Probe {traits['probe']} on channel {rng.randint(1, 4)}.",
+            f"Supply {rng.uniform(23.6, 24.4):.1f} V, room {rng.uniform(19, 24):.1f} degrees, "
+            f"humidity {rng.randint(30, 55)} %.",
+            "time       error", *rows, f"Settling time: {value} ms",
+            "Note: " + " ".join(rng.sample(self.notes, 3)) + (" Corrected entry." if corrected else ""),
         ])
 
     def bound(self, first, second):
@@ -231,16 +250,31 @@ class Memos:
     people = ("Ida Berg", "Tom Aho", "Rosa Costa", "Lee Dunn", "Nils Eriksen", "Mary Osei")
     offices = ("harbour", "city", "north", "plant")
     officers = "Holm Iyer Jansen Kurt Lind Moreau Novak Olsen".split()
+    sheets, callers = ("S1", "S2", "S3", "S4", "S5"), ("Reyes", "Sato", "Tanaka", "Umar", "Voss")
+    paired, plain = ("author", "office"), ("sheet", "caller")
+    asks = {"author": "come from memos that {} signed", "office": "were sent by the {} office",
+            "sheet": "rest on survey sheet {}", "caller": "rest on a call with {}"}
     chatter = ("The canteen closes at two on Friday.", "Please return the borrowed ladders.",
                "Parking behind the shed stays free.", "Thanks to everyone who came on Monday.",
                "The printer on the second floor works again.", "Bring a helmet if you visit the site.",
-               "The lift is out of order until further notice.", "Lost keys are at the gate.")
+               "The lift is out of order until further notice.", "Lost keys are at the gate.",
+               "We have a new number for the front desk, and it is on the board.",
+               "The insurer wants photos of the north fence before the end of the month.",
+               "Two of the big pumps came back from service last week.",
+               "Please do not store paint in the stairwell.", "The noise complaints have stopped.",
+               "Somebody left a blue jacket in the meeting room.",
+               "The budget talk moved to the small room.", "We still need volunteers for the open day.",
+               "The gravel delivery blocked the lane for an hour, and we are sorry for that.",
+               "Visitors should sign in at the south door.", "The new radios work well in the tunnel.",
+               "Holiday lists are due with your team lead.")
 
     def __init__(self, rng):
         self.rng = rng
-        self.kinds = rng.sample(("author", "office"), 2)
-        self.turns = {kind: date(2026, 3, rng.randint(11, 18)) for kind in self.kinds}
-        self.person, self.office = rng.choice(self.people), rng.choice(self.offices)
+        self.kinds = [rng.choice(self.paired), rng.choice(self.plain)]
+        rng.shuffle(self.kinds)
+        self.turn = date(2026, 3, rng.randint(11, 18))
+        self.named = {"author": rng.choice(self.people), "office": rng.choice(self.offices),
+                      "sheet": rng.choice(self.sheets), "caller": rng.choice(self.callers)}
 
     def subjects(self):
         names = self.rng.sample(self.events, len(self.events))
@@ -280,21 +314,27 @@ class Memos:
         pick = self.rng.choice
         return [fitting(self, fate, lambda: {
             "author": pick(self.people), "office": pick(self.offices),
-            "day": date(2026, 3, day).isoformat()}) for fate, day in zip(fates, days)]
+            "sheet": pick(self.sheets), "caller": pick(self.callers), "day": date(2026, 3, day).isoformat()}) for fate, day in zip(fates, days)]
 
     def aimed(self, kind):
-        return {"author": self.person} if kind == "author" else {"office": self.office}
+        return {kind: self.named[kind]}
 
     def hit(self, kind, traits):
-        early = traits["day"] < self.turns[kind].isoformat()
-        return traits[kind] == self.aimed(kind)[kind] and early == (kind == "author")
+        early = traits["day"] < self.turn.isoformat()
+        return (traits[kind] == self.named[kind]
+                and {"author": early, "office": not early}.get(kind, True))
 
     def notice(self, kind):
+        named, turn = self.named, spoken(self.turn)
         what, why = {
-            "author": (f"Every memo that {self.person} signed before {spoken(self.turns['author'])} "
-                       "is withdrawn.", "They rest on an old plan."),
-            "office": (f"Every memo that the {self.office} office sent on or after "
-                       f"{spoken(self.turns['office'])} is withdrawn.", "Someone used the wrong template."),
+            "author": (f"Every memo that {named['author']} signed before {turn} is withdrawn.",
+                       "They rest on an old plan."),
+            "office": (f"Every memo that the {named['office']} office sent on or after {turn} is withdrawn.",
+                       "Someone used the wrong template."),
+            "sheet": (f"Every memo that rests on survey sheet {named['sheet']} is withdrawn.",
+                      "The survey team measured from the wrong point."),
+            "caller": (f"Every memo that rests on a call with {named['caller']} is withdrawn.",
+                       "That person never worked for the supplier."),
         }[kind]
         return f"To everyone who plans with the memos.\n{what} {why}\nTreat them as if they were never sent."
 
@@ -311,7 +351,11 @@ class Memos:
             count, way = NUMBERS[abs(fact["days"])], "later" if fact["days"] > 0 else "earlier"
             said = pick((f"The {subject} will be {count} days {way} than planned.",
                          f"We need to hold the {subject} {count} days {way}."))
-        body = [said, *self.rng.sample(self.chatter, 2)]
+        body = [said, *self.rng.sample(self.chatter, 9),
+                pick((f"The figures come from survey sheet {traits['sheet']}.",
+                      f"I worked from survey sheet {traits['sheet']}.")),
+                pick((f"{traits['caller']} confirmed it on the phone.",
+                      f"I had it on the phone from {traits['caller']}."))]
         self.rng.shuffle(body)
         return "\n".join([
             f"From: {traits['author']}, {traits['office']} office",
@@ -608,8 +652,7 @@ def audits(task, before, after, was, now, rng):
         told = "says {} days {}".format(abs(fact["days"]), "later" if fact["days"] > 0 else "earlier")
     ask(f"Suppose {changed} {told} instead. What is the answer to Q8?", what_if("Q8", changed, fact), "value")
 
-    trait, words = (("rig", "come from rig {}") if task["family"] == "measurements" else
-                    ("office", "were sent by the {} office"))
+    trait, words = rng.choice(sorted(FAMILIES[task["family"]].asks.items()))
     values = sorted({items[name]["traits"][trait] for one in now.values() for name in one["needs"]
                      if items[name]["traits"]})
     chosen = rng.choice(values)
@@ -621,7 +664,7 @@ def audits(task, before, after, was, now, rng):
             if after[item] and item not in behind}
     if not 2 <= len(hit) <= 8 or group & (idle | set(questions[lost]["items"])):
         raise Unusable("the trait question has no clear answer")
-    ask(f"Which findings rest on items that {words.format(chosen)}? {listed}", hit, "list")
+    ask(f"Which findings use items that {words.format(chosen)}? {listed}", hit, "list")
 
     ask(f"{lost} has no answer any more. Which archive items had to be dropped for that? "
         "Give a list of item names.",

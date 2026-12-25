@@ -39,14 +39,19 @@ class Solver:
 
     def read_notice(self, text):
         for pattern, test in (
-            (rf"from rig (\w+) before ({DATE})", lambda head, a, b: f"Rig {a}," in head and self.sent(head) < day(b)),
+            (rf"from rig (\w+) before ({DATE})", lambda item, a, b: self.has(item, a) and self.sent(item) < day(b)),
             (rf"that (\w+) took on or after ({DATE})",
-             lambda head, a, b: f"operator {a}," in head and self.sent(head) >= day(b)),
-            (r"from rig (\w+) with firmware ([\d.]+) are", lambda head, a, b: f"Rig {a}, firmware {b}," in head),
+             lambda item, a, b: f"log by {a}\n" in item and self.sent(item) >= day(b)),
+            (r"from rig (\w+) with firmware ([\d.]+) are",
+             lambda item, a, b: f"rig {a} with firmware {b}." in item),
+            (r"with probe (\w+) are", lambda item, a: f"Probe {a} on" in item),
+            (r"from batch (\S+) are", lambda item, a: f"batch {a}." in item),
             (rf"that (\w+ \w+) signed before ({DATE})",
-             lambda head, a, b: f"From: {a}," in head and self.sent(head) < day(b)),
+             lambda item, a, b: f"From: {a}," in item and self.sent(item) < day(b)),
             (rf"the (\w+) office sent on or after ({DATE})",
-             lambda head, a, b: f", {a} office" in head and self.sent(head) >= day(b)),
+             lambda item, a, b: f", {a} office" in item and self.sent(item) >= day(b)),
+            (r"on survey sheet (\w+) is", lambda item, a: f"survey sheet {a}." in item),
+            (r"on a call with (\w+) is", lambda item, a: self.has(item, a)),
         ):
             found = re.search(pattern, text)
             if found:
@@ -54,9 +59,13 @@ class Solver:
         raise ValueError(f"no rule in this notice: {text}")
 
     @staticmethod
+    def has(text, word):
+        return re.search(rf"\b{word}\b", text) is not None
+
+    @staticmethod
     def sent(text):
         """The date in the header, never the one in the body of a memo."""
-        found = re.search(rf"^Date: ({DATE})$|operator \w+, ({DATE})$", text, re.MULTILINE)
+        found = re.search(rf"^Date: ({DATE})$|^({DATE}), log by ", text, re.MULTILINE)
         return day(found.group(1) or found.group(2))
 
     def behind(self, title):
@@ -192,9 +201,13 @@ class Auditor:
         found = re.search(r"does the answer to (Q\d+) rest on|^(Q\d+) has no answer", text)
         if found:
             return sorted(self.found[found.group(1) or found.group(2)][1])
-        found = re.search(r"come from rig (\w+)|sent by the (\w+) office", text)
-        rig, office = found.groups()
-        return self.resting_on(lambda item: f"Rig {rig}," in item or f", {office} office" in item)
+        for pattern, sign in ((r"come from rig (\w+)", "rig {} with"), (r"readings that (\w+) took", "log by {}\n"),
+                              (r"with probe (\w+)", "Probe {} on"), (r"from batch (\S+)\?", "batch {}."),
+                              (r"memos that (.+) signed", "From: {},"), (r"by the (\w+) office", ", {} office"),
+                              (r"survey sheet (\w+)", "survey sheet {}."), (r"a call with (\w+)", "{}")):
+            found = re.search(pattern, text)
+            if found:
+                return self.resting_on(lambda item: sign.format(found.group(1)) in item)
 
 
 def written(value):

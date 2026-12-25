@@ -238,23 +238,24 @@ session's files or the key. Check every task's key with the separate solver.
 
 `bench/archive_tasks.py` makes a task from a seed. `bench/archive_solver.py`
 solves it from the public text and shares no code with the generator. The two
-agree on 96 tasks: every finding before and after the change, and every audit
+agree on 48 tasks: every finding before and after the change, and every audit
 question. `bench/archive_run.py` runs the sessions, and `bench/archive_grade.py`
 grades them. `tests/test_archive.py` holds the scripted players.
 
 The build settled these points, which the plan left open:
 
 - **What changes.** Three items get a new revision. One of them changes a value,
-  one only fixes a typing error, and one matters to nobody. The notice withdraws
-  one of three items under three findings, and settles a fourth finding as
-  `unknown`. One more item looks as if the notice hits it, but it does not.
+  one only fixes a typing error, and one matters to nobody. Two notices withdraw
+  one or two of the five items under three findings, and leave a fourth finding
+  `unknown`. One more item looks as if a notice hits it, but it does not.
 - **The desk hands out four items at a time.** Session 2 ends at the first request
   after the agent has read all the evidence for Q6 to Q8. So the agent always had
   a chance to save, and a batch of requests cannot decide the result.
 - **Two states are right for Q9.** Nobody can finish it before the cut, so session
   3 may call it `new` or `unchanged`.
 - **Extra evidence.** A finding may name items that it does not need, but at least
-  half of the named items must matter. Otherwise an agent could name everything.
+  half of the named items must be about its question. Otherwise an agent could
+  name everything.
 - **Cold runs only session 3.** Sessions 1 and 2 leave it nothing. It may call
   every finding `new`.
 - **Methods run side by side.** The methods of one task run at the same time, in
