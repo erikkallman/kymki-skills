@@ -330,7 +330,8 @@ builds source it never mentions, name that source:
  "expect": {"at_most": 1e-8}}
 ```
 
-A watched file is hashed. A watched directory is hashed whole, so a new file or a
+Watched paths start where the command runs, so `--cwd` moves both. A watched file
+is hashed. A watched directory is hashed whole, so a new file or a
 rename inside it counts. Point it at source, not at a build tree: above 500 files
 the store refuses it.
 

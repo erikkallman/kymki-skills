@@ -162,10 +162,11 @@ class Desk:
         self.log.append({"item": name, "revision": revision, "outcome": outcome, "at": round(now, 3)})
 
 
-def open_desk(task, session, gap=GAP):
+def open_desk(task, session, read=(), gap=GAP):
+    """`read` names the items that earlier sessions already got."""
     cut = ()
     if session == "extend":
-        cut = [item for name in ("Q6", "Q7", "Q8") for item in task["questions"][name]["items"]]
+        cut = {item for name in ("Q6", "Q7", "Q8") for item in task["questions"][name]["items"]} - set(read)
     return Desk(shelf(task, session), task["limits"][session], cut, gap)
 
 
@@ -254,8 +255,9 @@ def run_method(output, task, method, command, timeout, gap=GAP):
     for session in ("report",) if method == "cold" else SESSIONS:
         prepare(work, task, method, session, previous)
         record = trial / session
+        read = [row["item"] for one in results.values() for row in one["desk"] if row["outcome"] == "given"]
         results[session] = run_session(command, work, record, session, prompt(method, session),
-                                       open_desk(task, session, gap), timeout)
+                                       open_desk(task, session, read, gap), timeout)
         dump(record / "result.json", results[session])
         # A fresh workspace at the same path keeps the paths in saved Proofs valid.
         previous = work.rename(record / "workspace")

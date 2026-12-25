@@ -215,7 +215,8 @@ findings, and Cold gets at least 20 points less.
 **Tests**: Cold and Notes only, so that we do not shape the tasks to suit the
 ledger. If a round misses the range, change the number of items, the request
 limit or the number of changes. Stop after three rounds and think again.
-**Status**: Not Started
+**Status**: Stopped on 2026-12-25 after three rounds, as planned. Notes still got
+92%. See [the difficulty rounds](#the-difficulty-rounds).
 
 ### Stage 4: Practise with every method, then freeze
 **Goal**: Each method can finish, and faults in the tools are gone.
@@ -224,7 +225,8 @@ Measure the cost of a session. Then freeze the code, the prompts, the settings
 and the seed for the scored tasks in this file.
 **Tests**: Read the logs for refused commands and lost results. Fix the ledger
 or its skill here, and only here.
-**Status**: Not Started
+**Status**: In Progress. All methods practised on the four tasks of round 3. Nothing
+is frozen. See [what practice showed](#what-practice-showed).
 
 ### Stage 5: Run the scored tasks and decide
 **Goal**: The table above gives an answer.
@@ -244,6 +246,10 @@ grades them. `tests/test_archive.py` holds the scripted players.
 
 The build settled these points, which the plan left open:
 
+- **What an item looks like.** A log of about 20 lines, or a memo of about 12
+  sentences. The answer needs one line of it. Two more details come from the side:
+  the first notice uses who made the item and when, or where, and the second uses
+  one detail from the body.
 - **What changes.** Three items get a new revision. One of them changes a value,
   one only fixes a typing error, and one matters to nobody. Two notices withdraw
   one or two of the five items under three findings, and leave a fourth finding
@@ -261,6 +267,65 @@ The build settled these points, which the plan left open:
 - **Methods run side by side.** The methods of one task run at the same time, in
   separate workspaces. They share the same block of the allowance, and the run
   takes a third of the time.
+
+## The difficulty rounds
+
+Solid findings out of 12, on fresh practice tasks. Only Notes and Cold ran.
+
+| Round | Tasks | Notes | Cold | What we changed after it |
+| --- | --- | --- | --- | --- |
+| 1 | 3 short items behind each finding, one notice | 12 and 7 | 7 and 7 | Five items behind each finding, two notices |
+| 2 | 5 short items, two notices | 10, 12, 11, 12 | 5, 5, 4, 3 | Each item is a full log or memo with more side details |
+
+**Round 1.** Cold did too well, because three items are cheap to fetch again. The
+memo task showed what we want to measure: the notes named the author of each memo
+but not the office, a notice then withdrew memos by office, and the agent could
+not tell which findings fell. The grader had two faults, now fixed. It marked an
+agent down for naming a memo that a later one replaced, and for naming the notice
+in an audit list. The scores above come from the fixed grader.
+
+**Round 2.** The items had so few details that the agents copied them all, by
+hand or straight into a file. Then nothing can get lost.
+
+**Round 3.** Each item is now long. Notes got 12, 12, 10 and 10, and Cold got 5, 5,
+3 and 0. Notes lost findings only in the memo tasks, where the agent had not
+written down the survey sheet or the caller that a notice named. It then gave old
+values as if they still held.
+
+Cold is far enough below, but Notes is above the range of 40 to 80%. At 92% it
+leaves 8 points, so the ledger cannot win by 10. We did not start the scored run.
+
+## What practice showed
+
+The table and the ledger ran on the four tasks of round 3, with the same code
+(`0efea43`, seeds 204 and 205). This is practice, not a result: four tasks, one run
+each, and the tasks are not frozen. `bench/archive_practice.json` has the rows.
+
+| | Notes | Table | Ledger |
+| --- | --- | --- | --- |
+| Solid findings, of 48 | 44 | 33 | 48 |
+| By task, of 12 | 12, 12, 10, 10 | 12, 5, 4, 12 | 12, 12, 12, 12 |
+| Audit answers, of 32 | 27 | 22 | 32 |
+| False claims | 3 | 0 | 0 |
+| Items fetched again | 18 | 21 | 2 |
+| Seconds for each task | 154 | 144 | 283 |
+| Input tokens for each task, thousands | 567 | 538 | 1,416 |
+
+**Keeping the raw items may explain most of it.** Every run that kept the raw items
+in files got 12 of 12: four with the ledger, two with the table, one with notes. Of
+the other five runs, one copied enough details by hand and also got 12. The rest got
+10, 10, 5 and 4. A ledger Proof needs a file to read, so the ledger makes the agent
+keep the evidence. One sentence that tells an agent to save every item might do the
+same for notes. The next test needs that as a method, or it cannot say what the
+program adds.
+
+**The session cut was not equal.** Session 2 ended early in three ledger runs, two
+table runs and two notes runs. An agent that read ahead in session 1 escaped the
+cut. We fixed that after the run.
+
+**One fault in the ledger, now fixed.** Six of its nine refusals came from watched
+paths. A Proof ran from the folder in `--cwd`, but its watched paths started from
+the ledger's folder. Both now start where the command runs.
 
 ## Rules for the run
 

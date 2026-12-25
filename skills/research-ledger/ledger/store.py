@@ -1112,7 +1112,7 @@ class Ledger(Projections):
             )
         check_timeout(timeout)
         check_proof("execution", proof.get("body"), proof.get("horizon_days"))
-        self._require_watched(proof["body"])
+        self._watched(proof["body"], cwd)
         if isolated:
             self.review_execution("execution", proof["body"], cwd=cwd, timeout=timeout, isolated=True)
         claim = self.record(
@@ -1433,20 +1433,31 @@ class Ledger(Projections):
             cache=self._env_cache, recorded_tools=recorded_tools,
         )
 
-    def _require_watched(self, body) -> None:
-        """Refuse a Proof that watches a path which is not there.
+    def _watched(self, body, cwd=None) -> list:
+        """The watched paths as the ledger's folder names them.
 
-        A run once recorded such a path as missing and passed. It then stayed
-        fresh whatever the source did, because missing still matched missing.
+        A caller writes them from the folder where the command runs. A later
+        check starts from the ledger's folder, so the Run keeps them that way.
+
+        A path that is not there is refused. A run once recorded such a path as
+        missing and passed. It then stayed fresh whatever the source did,
+        because missing still matched missing.
         """
         folder = self._path.parent.resolve()
-        gone = [str(path) for path in body.get("watch", ())
-                if not ((folder / str(path)).is_file() or (folder / str(path)).is_dir())]
+        start = Path(cwd).resolve() if cwd else folder
+        given = [str(path) for path in body.get("watch", ())]
+        gone = [path for path in given
+                if not ((start / path).is_file() or (start / path).is_dir())]
         if gone:
             raise Invalid(
-                "watch names %s, which is not in %s; watched paths start from the ledger's "
-                "folder, and --cwd does not move them" % (", ".join(gone), folder)
+                "watch names %s, which is not in %s; watched paths start where the command "
+                "runs, which is the ledger's folder unless you pass --cwd"
+                % (", ".join(gone), start)
             )
+        if start == folder:
+            return given
+        return [path if os.path.isabs(path) else os.path.relpath(start / path, folder)
+                for path in given]
 
     def review_execution(self, kind, body, cwd=None, timeout=None, *, isolated=False, **scope):
         if kind != "execution":
@@ -1461,9 +1472,9 @@ class Ledger(Projections):
                            proof_body=body, **scope)
             payload = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
             return {"execution": request, "approval": "sha256:" + hashlib.sha256(payload).hexdigest()}
-        self._require_watched(body)
+        paths = self._watched(body, cwd)
         try:
-            watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
+            watched = watch_paths(paths, cwd=self._path.parent)
         except WatchTooLarge as error:
             raise Invalid(str(error)) from error
         return execution_review(
@@ -1499,7 +1510,7 @@ class Ledger(Projections):
         check_timeout(timeout)
         check_timeout(body.get("timeout_seconds"))
         timeout = timeout or body.get("timeout_seconds") or DEFAULT_TIMEOUT
-        self._require_watched(body)
+        paths = self._watched(body, cwd)
         work_dir = Path(cwd) if cwd else self._path.parent
         sandbox = None
         if isolated:
@@ -1512,7 +1523,7 @@ class Ledger(Projections):
             lease = self.take_lease("proof:%s" % proof_id, agent, session, seconds=timeout + 60)
         try:
             try:
-                watched = watch_paths(body.get("watch", ()), cwd=self._path.parent)
+                watched = watch_paths(paths, cwd=self._path.parent)
             except WatchTooLarge as error:
                 watched = None
                 too_large = str(error)

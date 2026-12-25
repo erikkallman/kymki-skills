@@ -47,6 +47,12 @@ with `--cwd` and wrote the path from that folder: watched paths start from the
 ledger's folder. The store now refuses the Run before it writes anything. Runs
 already saved that way keep their state.
 
+On 2026-12-25 we moved the starting folder. In four practice tasks, agents wrote
+watched paths from the folder in `--cwd` every time, because their command starts
+there. The ledger refused six of those Runs. Watched paths now start where the
+command runs. The Run stores them as the ledger's folder names them, so a later
+check still finds them, and older Runs keep their state.
+
 ## Consequences
 
 - Every Run written under the old digest shape reads Stale once. The real store's

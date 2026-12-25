@@ -472,13 +472,37 @@ class WatchedFiles(RunCase):
         body = self.watching("nowhere.json")["body"]
         self.assertRefuses(lambda: self.led.review_execution("execution", body))
 
-    def test_a_path_that_exists_only_under_cwd_is_refused(self):
-        elsewhere = self.folder / "work"
-        elsewhere.mkdir()
-        (elsewhere / "local.json").write_text("9")
+    def elsewhere(self):
+        work = self.folder / "work"
+        work.mkdir()
+        (work / "local.json").write_text("9")
+        return work
+
+    def test_a_watched_path_starts_where_the_command_runs(self):
+        work = self.elsewhere()
         proof = self.record(self.watching("local.json"))
-        self.assertRefuses(
-            lambda: self.led.run(proof, agent="agent-1", session="s1", cwd=elsewhere))
+        run = self.led.run(proof, agent="agent-1", session="s1", cwd=work)
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
+        (work / "local.json").write_text("50")
+        self.assertEqual(self.led.run_state(run["seq"])["state"], "stale")
+
+    def test_a_path_that_is_not_where_the_command_runs_is_refused(self):
+        work = self.elsewhere()
+        proof = self.record(self.watching("source.json"))
+        message = self.assertRefuses(
+            lambda: self.led.run(proof, agent="agent-1", session="s1", cwd=work))
+        self.assertIn(str(work.resolve()), message)
+
+    def test_observe_and_a_preview_use_the_same_folder_as_the_run(self):
+        work, body = self.elsewhere(), "the local value is 9"
+        proof = self.watching("local.json")
+        self.led.review_execution("execution", proof["body"], cwd=work)
+        token = self.led.search(body, agent="agent-1", session="s1")["token"]
+        seen = self.led.observe(
+            form="prose", body=body, falsifier="another value", names=["local.json"], proof=proof,
+            relevance={"hypothesis": self.hid, "direction": "supports"},
+            agent="agent-1", session="s1", token=token, cwd=work)
+        self.assertEqual(seen["run"]["verdict"], "pass")
 
     def test_observe_refuses_before_it_writes_and_keeps_the_search_token(self):
         body = "the largest value is 9"
@@ -504,7 +528,7 @@ class WatchedFiles(RunCase):
 
     def test_a_run_saved_before_this_rule_keeps_its_state(self):
         proof = self.record(self.watching("nowhere.json"))
-        with patch.object(Ledger, "_require_watched"):
+        with patch.object(Ledger, "_watched", return_value=["nowhere.json"]):
             run = self.led.run(proof, agent="agent-1", session="s1")
         self.assertEqual(self.led.run_state(run["seq"])["state"], "fresh")
 

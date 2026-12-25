@@ -307,6 +307,15 @@ class DeskRules(unittest.TestCase):
         self.assertEqual(desk.log[-1]["outcome"], "cut")
 
 
+    def test_the_cut_comes_even_when_session_1_read_ahead(self):
+        for task in TASKS:
+            sheet, = task["questions"]["Q8"]["items"]
+            desk = open_desk(task, "extend", read=[sheet])
+            for index, item in enumerate(task["questions"]["Q7"]["items"]):
+                self.assertTrue(desk.ask(item, index * 10)["given"])
+            self.assertIsNone(desk.ask(task["questions"]["Q9"]["items"][0], 100))
+
+
 class Instructions(unittest.TestCase):
     def test_no_session_hears_what_changed_or_comes_later(self):
         for task in TASKS:
