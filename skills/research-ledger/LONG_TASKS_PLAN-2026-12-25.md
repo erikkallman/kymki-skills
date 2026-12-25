@@ -161,8 +161,9 @@ the grader found nothing and gave 0 of 10. That file holds nine right answers. T
 tenth lists Q32, whose item a notice had withdrawn. We keep the 0 as the score.
 
 **The ledger was a second copy.** In the measurement task a script in the handoff
-worked out the answers, from the saved items. The audit agent ran that script and
-called only `list` on the ledger. The memo audit did use `show`.
+worked out the answers, from the saved items. The audit agent wrote a second script
+like it, and read the ledger only with `list`. Then it recorded its ten answers as
+claims. The memo audit did read claims with `show`.
 
 **No fault in the ledger itself.** We read every refusal in the work sessions. Each
 one was right: unknown fields, a missing file, an unknown option, a claim that does
@@ -179,9 +180,9 @@ not exist, or a state that the evidence did not support.
 - **The place of the answer.** `questions.md` now says that answer.json goes next to
   it, not in `handoff/`.
 
-**What this does not show.** Each method ran once on two tasks with this model. Only
-the ledger lost its fourth session to the planned cut. The `saved` agents asked for
-everything before the last request, so the cut missed them. We also did not test
+**What this does not show.** Each method ran once on two tasks with this model. The
+planned cut hit only one of the four runs, the ledger on the measurement task. The
+other agents asked for everything before the cut could come. We also did not test
 work by several agents at the same time, or agents who distrust each other's
 findings.
 
