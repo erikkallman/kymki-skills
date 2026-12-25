@@ -13,6 +13,7 @@ from collections import defaultdict
 
 from ledger.environment import execution_review
 from ledger.runner import execute
+from ledger.sources import uses
 
 
 def readable(form, restatement, phrasing):
@@ -29,6 +30,9 @@ def readable(form, restatement, phrasing):
 #: Ordered weakest to strongest. A grade names the strongest kind that holds a
 #: fresh passing Run.
 KIND_STRENGTH = ("measurement", "citation", "derivation", "execution")
+
+#: What a passing Run can still be worth, worst first.
+STANDINGS = ("stale", "aged", "fresh")
 
 WAKE_TIMEOUT = 15
 
@@ -112,6 +116,66 @@ class Projections:
         """Did a previously passing Proof fail without a later pass?"""
         return self._has_regression(self._proof_history(claim))
 
+    @staticmethod
+    def _standing_passes(runs):
+        """The passes that no later failure overturned, newest first."""
+        for run in reversed(runs):
+            if run["verdict"] == "fail":
+                return
+            if run["verdict"] == "pass":
+                yield run
+
+    def weakest_of(self, premises, memo: dict):
+        """The standing of the weakest premise, and which one it is.
+
+        A Claim stands as well as its best Proof. A derivation stands as well as
+        its weakest premise. Every Claim starts out stale and rises only on
+        Proofs that already stand, so two Claims that rest on each other never
+        hold each other up. `memo` keeps each standing under the Claim's id,
+        beside the Run states it holds already.
+        """
+        routes, waiting = {}, list(premises)
+        while waiting:
+            claim = waiting.pop()
+            if claim in memo or claim in routes:
+                continue
+            routes[claim] = []
+            if self.claim_state(claim) != "current":
+                continue
+            for proof, runs in self._proof_history(claim):
+                for run in self._standing_passes(runs):
+                    if proof["kind"] == "derivation":
+                        below = json.loads(proof["body"])["premises"]
+                        routes[claim].append(below)
+                        waiting.extend(below)
+                        break
+                    routes[claim].append(self.run_state(run["seq"], memo)["state"])
+
+        rank = STANDINGS.index
+        memo.update(dict.fromkeys(routes, "stale"))
+        rising = True
+        while rising:
+            rising = False
+            for claim, found in routes.items():
+                best = max(
+                    (route if isinstance(route, str) else min((memo[name] for name in route), key=rank)
+                     for route in found),
+                    key=rank, default="stale",
+                )
+                if best != memo[claim]:
+                    memo[claim] = best
+                    rising = True
+        weakest = min(premises, key=lambda name: rank(memo[name]))
+        return memo[weakest], weakest
+
+    def weakness_of(self, claim: str) -> str:
+        """Why a premise no longer carries what rests on it."""
+        if self.claim_row(claim) is None:
+            return "is not in this ledger"
+        if self.claim_state(claim) != "current":
+            return "was %s" % self.claim_state(claim)
+        return "has no fresh passing run"
+
     def grade(self, claim: str, memo: dict = None) -> dict:
         """Three facts, never one score. See docs/adr for why a score would lie."""
         history = self._proof_history(claim) if self.claim_state(claim) == "current" else ()
@@ -121,11 +185,7 @@ class Projections:
         agents = set()
         kinds = set()
         for proof, runs in history:
-            for run in reversed(runs):
-                if run["verdict"] == "fail":
-                    break
-                if run["verdict"] != "pass":
-                    continue
+            for run in self._standing_passes(runs):
                 if self.run_state(run["seq"], memo)["state"] != "fresh":
                     continue
                 agents.add(run["ran_by"])
@@ -158,6 +218,42 @@ class Projections:
                 "AND id NOT IN (SELECT proof_id FROM runs) ORDER BY id",
                 (claim,),
             )
+        ]
+
+    def users_of(self, source: str) -> list:
+        """The Claims with a Proof that uses this Artifact, file or cited source."""
+        found = []
+        for proof in self._conn.execute("SELECT * FROM proofs ORDER BY claim_id"):
+            if proof["claim_id"] not in found and uses(
+                json.loads(proof["body"]), self.runs(proof["id"]), source, self._path.parent,
+            ):
+                found.append(proof["claim_id"])
+        return found
+
+    def dependents(self, *, claim: str = None, source: str = None) -> list:
+        """Every Claim that rests on this Claim or this source, nearest first.
+
+        The list has no cap. A reader asks this to learn what falls, and a list
+        cut short would say that the rest is safe.
+        """
+        above = defaultdict(list)
+        for proof in self._conn.execute(
+            "SELECT claim_id, body FROM proofs WHERE kind = 'derivation' ORDER BY claim_id"
+        ):
+            for premise in json.loads(proof["body"])["premises"]:
+                above[premise].append(proof["claim_id"])
+
+        direct = list(above[claim]) if claim else self.users_of(source)
+        found = [name for name in dict.fromkeys(direct) if name != claim]
+        nearest = set(found)
+        for name in found:
+            found += [other for other in dict.fromkeys(above[name])
+                      if other != claim and other not in found]
+        memo = {}
+        return [
+            {"claim": name, "body": self.reads_as(name), "state": self.claim_state(name),
+             "supported": self.grade(name, memo)["agents"] > 0, "direct": name in nearest}
+            for name in found
         ]
 
     def unusable_claims(self):

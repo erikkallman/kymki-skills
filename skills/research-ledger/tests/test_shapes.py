@@ -163,7 +163,20 @@ class ShapeCase(unittest.TestCase):
             "merge", "--retract", str(merged["merge"]), "--reason", "different solvers",
         )))
 
-        seen.append(("artifact", self.ledger("artifact", str(self.data_file()))))
+        stored = self.ledger("artifact", str(self.data_file()))
+        seen.append(("artifact", stored))
+        seen.append(("show artifact", self.ledger("show", stored["artifact"])))
+        cited = self.ledger("search", "the rate is 4")
+        self.ledger(
+            "record",
+            "--form", "prose", "--body", "the rate is 4", "--falsifier", "another rate",
+            "--name", "rate", "--hypothesis", hid, "--direction", "neutral",
+            "--proof-kind", "citation", "--horizon-days", "90",
+            "--proof-body", json.dumps(
+                {"source": "rates-2026", "quote": "4", "read_on": "2026-12-25"}),
+            "--token", cited["token"],
+        )
+        seen.append(("show source", self.ledger("show", "rates-2026")))
 
         state = self.ledger("status", hid)["status"]["seq"]
         seen.append(("status write", self.ledger(

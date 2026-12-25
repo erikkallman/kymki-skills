@@ -1649,14 +1649,12 @@ class Ledger(Projections):
         read works each out once. Reading a Dossier asked twice for every Run,
         once through the grade and once for the stale list.
         """
-        if memo is not None and seq in memo:
-            return memo[seq]
-        answer = self._run_state(seq)
-        if memo is not None:
-            memo[seq] = answer
-        return answer
+        memo = {} if memo is None else memo
+        if seq not in memo:
+            memo[seq] = self._run_state(seq, memo)
+        return memo[seq]
 
-    def _run_state(self, seq: int) -> dict:
+    def _run_state(self, seq: int, memo: dict) -> dict:
         """Does this Run's verdict still apply?
 
         Each Proof kind ages for its own reason, so each has its own rule and
@@ -1736,10 +1734,10 @@ class Ledger(Projections):
             return answer("fresh")
 
         if proof["kind"] == "derivation":
-            for premise in body.get("premises", ()):
-                if self.superseded(premise):
-                    return answer("stale", "premise %s was superseded" % premise)
-            return answer("fresh")
+            standing, premise = self.weakest_of(body["premises"], memo)
+            if standing == "fresh":
+                return answer("fresh")
+            return answer(standing, "premise %s %s" % (premise, self.weakness_of(premise)))
 
         return answer("aged")
 

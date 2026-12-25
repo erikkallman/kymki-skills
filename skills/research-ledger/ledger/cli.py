@@ -372,8 +372,9 @@ def command_show(led, args):
     """Read one record, whatever kind it is.
 
     The id says which kind: `c_` a claim, `p_` a proof, `h_` a hypothesis,
-    `sha256:` an artifact, and a number a run. One command rather than five,
-    because an agent holds a smaller protocol that way.
+    `sha256:` an artifact, and a number a run. Anything else is a file or a
+    source that a proof names. One command rather than six, because an agent
+    holds a smaller protocol that way.
     """
     given = args.id
     if given.startswith("c_"):
@@ -393,6 +394,7 @@ def command_show(led, args):
             "proofs": plain(led.proofs_of(given)),
             "relevances": plain(led.relevances_of(given)),
             "assertions": plain(led.claim_assertions(given)),
+            "dependents": led.dependents(claim=given),
         }
     if given.startswith("p_"):
         row = led.proof(given)
@@ -426,6 +428,7 @@ def command_show(led, args):
             "state": led.artifact_state(given),
             "matches_hash": led.rehash(given),
             "observations": plain(led.artifact_observations(given)),
+            "dependents": led.dependents(source=given),
         }
     if given.isdigit():
         row = led.run_row(int(given))
@@ -445,10 +448,14 @@ def command_show(led, args):
         if state["reason"]:
             answer["reason"] = state["reason"]
         return answer
-    raise LedgerError(
-        "cannot place %r: a claim starts c_, a proof p_, a hypothesis h_, "
-        "an artifact sha256:, and a run is a number" % given
-    )
+    dependents = led.dependents(source=given)
+    if not dependents:
+        raise LedgerError(
+            "cannot place %r: a claim starts c_, a proof p_, a hypothesis h_, "
+            "an artifact sha256:, and a run is a number. No proof names it as a "
+            "file or a source either" % given
+        )
+    return {"kind": "source", "source": given, "dependents": dependents}
 
 
 def command_grade(led, args):

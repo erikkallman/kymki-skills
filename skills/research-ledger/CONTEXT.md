@@ -107,9 +107,15 @@ _Avoid_: occupant, worker, user, session
 The state of a Run whose verdict no longer applies. An executed Run goes stale
 when an input Artifact or the environment fingerprint stops matching. A citation
 Run goes stale after the horizon its author set. A derivation Run goes stale
-when a premise Claim is superseded. A measurement never repeats, so it ages by
-date and says so.
+when a premise Claim is retracted, is superseded, or has no fresh passing Run. A
+measurement never repeats, so it ages by date and says so.
 _Avoid_: expired, outdated, invalid
+
+**Dependent**:
+A Claim that rests on another Claim, an Artifact, a file or a cited source. It is
+direct when one of its Proofs uses that thing, and indirect when it rests on
+another dependent.
+_Avoid_: child, consumer, downstream claim
 
 **Broken**:
 The state of a Claim whose Proof used to pass and now fails. A Broken Claim is

@@ -293,6 +293,7 @@ class Staleness(RunCase):
             relevance={"hypothesis": self.hid, "direction": "supports"},
             agent="agent-1", session="s1", token=premise,
         )
+        self.led.run(self.led.proofs_of(premise_id)[0]["id"], agent="agent-1", session="s1")
         proof = self.record(
             {"kind": "derivation",
              "body": {"premises": [premise_id], "steps": "substitute and simplify"}},

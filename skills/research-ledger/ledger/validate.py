@@ -156,8 +156,9 @@ def check_proof(kind, body, horizon_days) -> None:
         return
 
     if kind == "derivation":
-        if not body.get("premises"):
-            raise Invalid("a derivation needs its premises as claim ids")
+        premises = body.get("premises")
+        if not isinstance(premises, (list, tuple)) or not premises or not all(map(_text, premises)):
+            raise Invalid("a derivation needs its premises as a list of claim ids")
         if not _text(body.get("steps")):
             raise Invalid("a derivation needs its steps")
         return

@@ -1,6 +1,6 @@
 # Test the ledger on harder tasks
 
-Plan written on 2026-12-25. Nothing has run yet.
+Plan written on 2026-12-25. The user said "Fix build and run" the same day.
 
 ## The goal
 
@@ -191,7 +191,9 @@ still open.
 the conclusion goes stale each time and names the premise. A new pass restores
 it. A chain of three findings falls together. A loop of premises ends. `show`
 lists direct and indirect dependents.
-**Status**: Not Started
+**Status**: Complete on 2026-12-25. The rule is in
+[ADR 0019](docs/adr/0019-let-doubt-travel.md), and `tests/test_premises.py` holds
+it. One older test had a premise that nobody proved, so it now proves it.
 
 ### Stage 2: Build the tasks and the grader
 **Goal**: The archive, the desk, the four sessions and the grader work without a

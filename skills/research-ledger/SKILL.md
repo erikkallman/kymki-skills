@@ -214,7 +214,16 @@ python3 -m ledger --db research.db show c_1a2b3c
 ```
 
 One command for every kind, and the id says which: `c_` a claim, `p_` a proof,
-`h_` a hypothesis, `sha256:` an artifact, and a bare number a run.
+`h_` a hypothesis, `sha256:` an artifact, and a bare number a run. Anything else
+is a file or a source that a proof names:
+
+```bash
+python3 -m ledger --db research.db show data/readings.json
+```
+
+For a claim, an artifact, a file or a source, `dependents` lists every claim that
+rests on it, and says which are still supported. Read it before you retract a
+claim or replace a file, and when somebody withdraws a source.
 
 Use [local execution review](#review-local-execution) before running a stored
 proof.
@@ -275,9 +284,13 @@ follow.
 | kind | what it holds | who judges |
 | --- | --- | --- |
 | `execution` | a command, where its number is, and what must be true of it | the store runs it |
-| `derivation` | premises as claim ids, and the steps | you attest |
+| `derivation` | premises as a list of claim ids, and the steps | you attest |
 | `citation` | source, quote, date read, and a horizon in days | you attest |
 | `measurement` | a procedure and when it was observed | you attest |
+
+Build one finding on another with a `derivation`, and name every claim it needs.
+The conclusion then loses its support when one of them does, and gets it back
+when that claim passes again.
 
 ## Review local execution
 
@@ -436,7 +449,7 @@ to know which command you ran in order to read the answer.
 | `attest` | `run` row |
 | `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
 | `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |
-| `show` | `kind`, the id under its own key, `subject` row, `state`, and what hangs off it |
+| `show` | `kind`, the id under its own key, `subject` row, `state`, and what hangs off it; `dependents` for a claim, an artifact or a source |
 | `leases` | `live` list, `abandoned` list |
 | `bears` | `claim` id, `hypothesis` id, `direction` |
 | `rephrase` | `claim` id, `phrasing` seq |

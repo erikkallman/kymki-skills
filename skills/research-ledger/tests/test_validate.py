@@ -286,6 +286,10 @@ class ProofStructure(unittest.TestCase):
         with self.assertRaisesRegex(Invalid, "premises"):
             check_proof("derivation", {"steps": "substitute and simplify"}, None)
 
+    def test_a_derivation_proof_takes_its_premises_as_a_list(self):
+        with self.assertRaisesRegex(Invalid, "list of claim ids"):
+            check_proof("derivation", {"premises": "c_abc123", "steps": "simplify"}, None)
+
     def test_a_derivation_proof_needs_steps(self):
         with self.assertRaisesRegex(Invalid, "steps"):
             check_proof("derivation", {"premises": ["c_abc123"]}, None)
