@@ -323,7 +323,7 @@ program adds.
 table runs and two notes runs. An agent that read ahead in session 1 escaped the
 cut. We fixed that after the run.
 
-**One fault in the ledger, now fixed.** Six of its nine refusals came from watched
+**One fault in the ledger, now fixed.** Eight of its nine refusals came from watched
 paths. A Proof ran from the folder in `--cwd`, but its watched paths started from
 the ledger's folder. Both now start where the command runs.
 
