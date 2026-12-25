@@ -320,7 +320,7 @@ same for notes. The next test needs that as a method, or it cannot say what the
 program adds.
 
 **The session cut was not equal.** Session 2 ended early in three ledger runs, two
-table runs and two notes runs. An agent that read ahead in session 1 escaped the
+table runs and one notes run. An agent that read ahead in session 1 escaped the
 cut. We fixed that after the run.
 
 **One fault in the ledger, now fixed.** Eight of its nine refusals came from watched
