@@ -19,8 +19,8 @@ DATE = r"\d{1,2} [A-Z][a-z]+ \d{4}"
 #: How a text says that it used something. Other sentences only mention it.
 USED = {
     "probe": r"with probe {0}\.|Probe {0} was on|from probe {0}\.",
-    "batch": r"is from batch {0}\.|out of batch {0}\.",
-    "rig": r"on rig {0} with firmware|Rig {0} had firmware",
+    "batch": r"is from batch {0}\.",
+    "rig": r"on rig {0} with firmware",
     "operator": r"log by {0}\b",
     "author": r"^From: {0},",
     "office": r"^From: .*, {0} office$",
@@ -56,7 +56,7 @@ def withdraws(notice):
         (rf"that (\w+) took on or after ({DATE})",
          lambda text, a, b: uses("operator", a, text) and sent(text) >= day(b)),
         (r"from rig (\w+) with firmware ([\d.]+) are", lambda text, a, b: re.search(
-            rf"rig {a} with firmware {re.escape(b)}\.|Rig {a} had firmware {re.escape(b)} on", text) is not None),
+            rf"on rig {a} with firmware {re.escape(b)}\.", text) is not None),
         (r"with probe (\w+) are", lambda text, a: uses("probe", a, text)),
         (r"from batch (\S+) are", lambda text, a: uses("batch", a, text)),
         (rf"that (\w+ \w+) signed before ({DATE})", lambda text, a, b: uses("author", a, text) and sent(text) < day(b)),

@@ -213,6 +213,13 @@ class Keys(unittest.TestCase):
             for text in texts:
                 self.assertEqual(len(set(re.findall(word, text))), 2, "one that it used and one that it did not")
 
+    def test_an_item_says_plainly_what_it_used(self):
+        """Haiku took "I took a board out of batch B-12" for no proof, and that was fair."""
+        for task in TASKS:
+            for item in task["items"].values():
+                for text in item["texts"]:
+                    self.assertNotRegex(text, r"board out of batch|had firmware")
+
     def test_the_same_seed_gives_the_same_task(self):
         self.assertEqual(json.dumps(make("measurements", 101)), json.dumps(TASKS[0]))
 
