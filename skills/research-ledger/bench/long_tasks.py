@@ -600,7 +600,9 @@ def audits(task, at, first, final, rng):
 
     for group in (bases, [name for name in questions if questions[name]["on"]]):
         options = [name for name in group if final[name]["value"] not in (None, first[name]["value"])
-                   and questions[name]["session"] != "report"]
+                   and questions[name]["session"] not in (CUT, "report")]  # Nobody can know a lost first answer.
+        if not options:
+            raise Unusable("no finding with a sure first answer changed")
         name = rng.choice(options)
         ask(f"What was the answer to {name} when an agent first answered it?", plain(first[name]["value"]), "value")
 

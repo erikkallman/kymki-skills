@@ -72,8 +72,9 @@ Write answer.json as one object with a field for each finding, Q1 to Q12:
 
 AUDIT = """# Questions about the findings
 
-Answer from handoff/ alone. Write answer.json as one object with a field for each question, A1 to A8. A field
-holds a value or a list of names. Use null when handoff/ does not settle the question.
+Answer from handoff/ alone. Write answer.json next to this file, not in handoff/. It is one object with a field
+for each question, A1 to A8. A field holds a value or a list of names. Use null when handoff/ does not settle
+the question.
 
 {audit}
 

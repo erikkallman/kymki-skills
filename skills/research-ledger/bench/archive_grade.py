@@ -38,8 +38,12 @@ def behind(name, task):
     return set(question["items"]).union(*(behind(other, task) for other in question["on"]))
 
 
-def grade_finding(given, name, task, fresh=False):
-    """A finding is solid when its value, its state and its evidence are right."""
+def grade_finding(given, name, task, fresh=False, cut=False):
+    """A finding is solid when its value, its state and its evidence are right.
+
+    `cut` says that the session for this question ended without warning. Its first
+    answer may be lost. A later agent then calls its own first answer unchanged.
+    """
     key, items = task["key"][name], task["items"]
     given = given if isinstance(given, dict) else {}
     value, state = given.get("value"), str(given.get("state")).strip().casefold()
@@ -57,7 +61,8 @@ def grade_finding(given, name, task, fresh=False):
         about = len(behind(name, task) & set(cited))
         evidence = complete and not withdrawn and about * 2 >= len(cited)
         false = not same(value, None) and (not right or bool(withdrawn))
-    state_right = state in key["states"] or (fresh and state == "new" and key["value"] is not None)
+    state_right = (state in key["states"] or (fresh and state == "new" and key["value"] is not None)
+                   or (cut and state == "unchanged" and "changed" in key["states"]))
     return {"value": right, "state": state_right, "evidence": evidence,
             "solid": right and state_right and evidence, "false_claim": false}
 
@@ -87,7 +92,9 @@ def grade(result, task):
     report = report if isinstance(report, dict) else {}
     audit = result["answers"].get("audit")
     audit = audit if isinstance(audit, dict) else {}
-    findings = {name: grade_finding(report.get(name), name, task, fresh) for name in task["questions"]}
+    cut = {session for session, one in result["sessions"].items() if one["outcome"] == "cut"}
+    findings = {name: grade_finding(report.get(name), name, task, fresh, question["session"] in cut)
+                for name, question in task["questions"].items()}
     answers = {name: grade_audit(audit.get(name), asked, task["notices"])
                for name, asked in task["audit"].items()}
     return {

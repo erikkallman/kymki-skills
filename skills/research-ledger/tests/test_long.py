@@ -220,8 +220,37 @@ class Keys(unittest.TestCase):
                 for text in item["texts"]:
                     self.assertNotRegex(text, r"board out of batch|had firmware")
 
+    def test_no_audit_question_asks_what_a_cut_session_answered(self):
+        for task in TASKS + [make(family, seed) for family in FAMILIES for seed in (104, 105, 106)]:
+            asked = [re.search(r"answer to (Q\d+) when", one["text"]) for one in task["audit"].values()]
+            sessions = {task["questions"][found.group(1)]["session"] for found in asked if found}
+            self.assertTrue(sessions)
+            self.assertNotIn(CUT, sessions)
+
     def test_the_same_seed_gives_the_same_task(self):
         self.assertEqual(json.dumps(make("measurements", 101)), json.dumps(TASKS[0]))
+
+
+class CutGrading(unittest.TestCase):
+    """An agent cannot know the first answer of a session that ended before it saved one."""
+
+    def state(self, session, outcome):
+        task = TASKS[0]
+        name = next(name for name, one in task["questions"].items()
+                    if one["session"] == session and task["key"][name]["states"] == ["changed"])
+        key = task["key"][name]
+        given = {"value": key["value"], "state": "unchanged", "evidence": key["evidence"]}
+        sessions = {session: {"outcome": outcome, "desk": []}}
+        row = grade({"task": task["id"], "method": "saved", "sessions": sessions,
+                     "answers": {"report": {name: given}}}, task)
+        return name not in row["not_solid"]
+
+    def test_unchanged_is_right_when_the_first_answer_may_be_lost(self):
+        self.assertTrue(self.state(CUT, "cut"))
+
+    def test_unchanged_is_wrong_when_the_session_ended_by_itself(self):
+        self.assertFalse(self.state(CUT, "exited"))
+        self.assertFalse(self.state("work-1", "exited"))
 
 
 class Instructions(unittest.TestCase):
@@ -254,6 +283,9 @@ class Instructions(unittest.TestCase):
     def test_the_audit_names_all_ten_questions(self):
         for task in TASKS:
             self.assertIn("A1 to A10", long_run.task_text(task, "audit"))
+
+    def test_the_audit_says_where_the_answer_goes(self):
+        self.assertIn("next to this file, not in handoff/", long_run.task_text(TASKS[0], "audit"))
 
 
 def scripted_agent():
