@@ -338,20 +338,23 @@ class Memos:
         }[kind]
         return f"To everyone who plans with the memos.\n{what} {why}\nTreat them as if they were never sent."
 
-    def text(self, subject, fact, traits, corrected):
+    def said(self, subject, fact):
+        """The sentence that carries the fact."""
         pick = self.rng.choice
         if fact["kind"] == "set" and fact.get("replaces"):
             said = pick((f"Forget the earlier date for the {subject}. It is now {{}}.",
                          f"The {subject} has a new date: {{}}. This replaces what we said before."))
-            said = said.format(spoken(date.fromisoformat(fact["date"])))
-        elif fact["kind"] == "set":
+            return said.format(spoken(date.fromisoformat(fact["date"])))
+        if fact["kind"] == "set":
             said = pick((f"We have fixed the {subject} for {{}}.", f"The {subject} takes place on {{}}."))
-            said = said.format(spoken(date.fromisoformat(fact["date"])))
-        else:
-            count, way = NUMBERS[abs(fact["days"])], "later" if fact["days"] > 0 else "earlier"
-            said = pick((f"The {subject} will be {count} days {way} than planned.",
-                         f"We need to hold the {subject} {count} days {way}."))
-        body = [said, *self.rng.sample(self.chatter, 9),
+            return said.format(spoken(date.fromisoformat(fact["date"])))
+        count, way = NUMBERS[abs(fact["days"])], "later" if fact["days"] > 0 else "earlier"
+        return pick((f"The {subject} will be {count} days {way} than planned.",
+                     f"We need to hold the {subject} {count} days {way}."))
+
+    def text(self, subject, fact, traits, corrected):
+        pick = self.rng.choice
+        body = [self.said(subject, fact), *self.rng.sample(self.chatter, 9),
                 pick((f"The figures come from survey sheet {traits['sheet']}.",
                       f"I worked from survey sheet {traits['sheet']}.")),
                 pick((f"{traits['caller']} confirmed it on the phone.",

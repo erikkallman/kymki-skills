@@ -173,7 +173,16 @@ def open_desk(task, session, read=(), gap=GAP):
     return Desk(shelf(task, session), task["limits"][session], cut, gap)
 
 
-def prepare(work, task, method, session, previous):
+def sessions(method):
+    """Cold has nothing to hand over, so it gets the report only."""
+    return ("report",) if method == "cold" else SESSIONS
+
+
+#: What the runner needs to know about a kind of task. `long_run` offers the same names.
+KIT = sys.modules[__name__]
+
+
+def prepare(work, task, method, session, previous, kit=KIT):
     work.mkdir(parents=True)
     handoff = work / "handoff"
     if previous is None:
@@ -188,10 +197,10 @@ def prepare(work, task, method, session, previous):
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "SKILL.md", work / "toolkit" / "SKILL.md")
     if session == "audit":
-        (work / "questions.md").write_text(task_text(task, session), encoding="utf-8")
+        (work / "questions.md").write_text(kit.task_text(task, session), encoding="utf-8")
         return
-    (work / "task.md").write_text(task_text(task, session), encoding="utf-8")
-    (work / "catalogue.md").write_text(catalogue(task, session), encoding="utf-8")
+    (work / "task.md").write_text(kit.task_text(task, session), encoding="utf-8")
+    (work / "catalogue.md").write_text(kit.catalogue(task, session), encoding="utf-8")
     shutil.copyfile(HERE / "desk.py", work / "desk.py")
     (work / ".desk").mkdir()
 
@@ -251,16 +260,16 @@ def run_session(command, work, record, session, text, desk, timeout):
             "telemetry": telemetry, "desk": desk.log, "allowance": allowance(record / "stdout.log")}
 
 
-def run_method(output, task, method, command, timeout, gap=GAP):
-    """Run the sessions of one method. Cold has nothing to hand over, so it gets the report only."""
+def run_method(output, task, method, command, timeout, gap=GAP, kit=KIT):
+    """Run the sessions of one method, each in a fresh workspace with the handoff of the last."""
     trial = output / task["id"] / method
     work, previous, results = trial / "workspace", None, {}
-    for session in ("report",) if method == "cold" else SESSIONS:
-        prepare(work, task, method, session, previous)
+    for session in kit.sessions(method):
+        prepare(work, task, method, session, previous, kit)
         record = trial / session
         read = [row["item"] for one in results.values() for row in one["desk"] if row["outcome"] == "given"]
-        results[session] = run_session(command, work, record, session, prompt(method, session),
-                                       open_desk(task, session, read, gap), timeout)
+        results[session] = run_session(command, work, record, session, kit.prompt(method, session),
+                                       kit.open_desk(task, session, read, gap), timeout)
         dump(record / "result.json", results[session])
         # A fresh workspace at the same path keeps the paths in saved Proofs valid.
         previous = work.rename(record / "workspace")
@@ -274,7 +283,7 @@ def run_method(output, task, method, command, timeout, gap=GAP):
     return result
 
 
-def run(output, tasks, methods, command, timeout, gap=GAP):
+def run(output, tasks, methods, command, timeout, gap=GAP, kit=KIT):
     """Run all methods of a task side by side, so they share the same block of time."""
     output.mkdir(mode=0o700, parents=True)
     dump(output / "manifest.json", {
@@ -287,7 +296,7 @@ def run(output, tasks, methods, command, timeout, gap=GAP):
     for task in tasks:
         with ThreadPoolExecutor(len(methods)) as pool:
             block = list(pool.map(
-                lambda method: run_method(output, task, method, command, timeout, gap), methods))
+                lambda method: run_method(output, task, method, command, timeout, gap, kit), methods))
         results += block
         dump(output / "results.json", results)
         if not all(result["valid"] for result in block):
@@ -296,9 +305,9 @@ def run(output, tasks, methods, command, timeout, gap=GAP):
     return results
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tasks", type=Path, required=True, help="a file from archive_tasks.py")
+def main(kit=KIT):
+    parser = argparse.ArgumentParser(description=kit.__doc__)
+    parser.add_argument("--tasks", type=Path, required=True, help="a file with the tasks")
     parser.add_argument("--task", action="append", help="run only this task; repeat for more")
     parser.add_argument("--method", action="append", choices=list(METHODS), required=True)
     parser.add_argument("--output", type=Path, required=True, help="a directory that does not exist")
@@ -315,7 +324,7 @@ def main():
         parser.error(f"no such task: {', '.join(sorted(unknown))}")
     chosen = [task for task in tasks if not args.task or task["id"] in args.task]
     results = run(args.output.resolve(), chosen, list(dict.fromkeys(args.method)),
-                  [os.path.abspath(executable), *command[1:]], args.timeout)
+                  [os.path.abspath(executable), *command[1:]], args.timeout, kit=kit)
     return not all(result["valid"] for result in results)
 
 

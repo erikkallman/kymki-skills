@@ -272,7 +272,7 @@ class Grading(unittest.TestCase):
             self.assertEqual(grade_audit(given, asked), right, given)
 
     def test_comparison_pairs_the_tasks(self):
-        rows = [{"task": f"{family}-{index}", "family": family, "method": method, "solid": solid + index}
+        rows = [{"task": f"{family}-{index}", "family": family, "method": method, "solid": solid + index, "findings": 12}
                 for family in "ab" for index in range(3) for method, solid in (("x", 9), ("y", 6))]
         self.assertEqual(compare(rows, "x", "y")["gain"], 25.0)
         self.assertEqual(compare(rows, "x", "y")["interval"], [25.0, 25.0])

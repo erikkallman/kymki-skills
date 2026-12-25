@@ -8,6 +8,8 @@ import re
 
 
 NOTHING = (None, "", "unknown", "null")
+#: What each score counts.
+OUT_OF = {**dict.fromkeys(("solid", "value", "state", "evidence"), "findings"), "audit": "questions"}
 
 
 def same(given, expected):
@@ -18,7 +20,7 @@ def same(given, expected):
             return False
     if expected is None:
         return given in NOTHING if isinstance(given, (str, type(None))) else False
-    return isinstance(given, str) and given.strip().casefold() == expected.casefold()
+    return isinstance(given, str) and given.strip().casefold().removeprefix("the ") == expected.casefold()
 
 
 def revisions(given):
@@ -92,6 +94,7 @@ def grade(result, task):
         "task": task["id"], "family": task["family"], "method": result["method"],
         **{part: sum(one[part] for one in findings.values())
            for part in ("solid", "value", "state", "evidence", "false_claim")},
+        "findings": len(findings), "questions": len(answers),
         "audit": sum(answers.values()), "fetched_again": fetched_again(result["sessions"]),
         "outcomes": {name: one["outcome"] for name, one in result["sessions"].items()},
         "not_solid": {name: [part for part in ("value", "state", "evidence") if not one[part]]
@@ -100,26 +103,25 @@ def grade(result, task):
     }
 
 
-def share(rows, part, out_of):
-    return round(100 * sum(row[part] for row in rows) / (out_of * len(rows)), 1)
+def share(rows, part):
+    return round(100 * sum(row[part] for row in rows) / sum(row[OUT_OF[part]] for row in rows), 1)
 
 
 def totals(rows):
     return {"tasks": len(rows),
-            **{part: share(rows, part, 12) for part in ("solid", "value", "state", "evidence")},
-            "audit": share(rows, "audit", 8),
+            **{part: share(rows, part) for part in OUT_OF},
             "false_claims": sum(row["false_claim"] for row in rows),
             "fetched_again": sum(row["fetched_again"] for row in rows)}
 
 
-def compare(rows, method, against, part="solid", out_of=12, samples=10_000, seed=4818):
+def compare(rows, method, against, part="solid", samples=10_000, seed=4818):
     """Points gained over another method, with a paired bootstrap of the tasks in each family."""
     counted = {(row["task"], row["method"]): row for row in rows}
     gains = {}
     for (task, name), row in counted.items():
         if name == method:
             other = counted[(task, against)]
-            gains.setdefault(row["family"], []).append(100 * (row[part] - other[part]) / out_of)
+            gains.setdefault(row["family"], []).append(100 * (row[part] - other[part]) / row[OUT_OF[part]])
     count = sum(map(len, gains.values()))
     rng = random.Random(seed)
     drawn = sorted(sum(sum(rng.choices(family, k=len(family))) for family in gains.values()) / count
@@ -144,8 +146,7 @@ def main():
              if one in methods and other in methods]
     print(json.dumps({
         "methods": {name: totals([row for row in rows if row["method"] == name]) for name in methods},
-        "comparisons": [compare(rows, *pair, part, out_of) for pair in pairs
-                        for part, out_of in (("solid", 12), ("audit", 8))],
+        "comparisons": [compare(rows, *pair, part) for pair in pairs for part in ("solid", "audit")],
         "rows": rows,
     }, indent=1))
 

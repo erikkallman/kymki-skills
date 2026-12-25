@@ -1,0 +1,100 @@
+# Test the ledger on long research
+
+Plan written on 2026-12-25. The user asked for "Bigger task tests" the same day.
+It follows [the harder tasks](HARD_TASKS_PLAN-2026-12-25.md).
+
+## The question
+
+When research has too much evidence to read again, does the ledger give better
+findings than notes that save every item?
+
+## Why the last tasks could not answer it
+
+The whole archive was about 25 KB. The last agents printed all of it and worked
+the answers out again. They did not need to know what an earlier agent had
+concluded, or which finding rests on which item. Notes that saved every item got
+46 of 48 findings, and the ledger got 48.
+
+## What others have found
+
+We read the abstracts, and parts of the first paper.
+
+| Work | What it says | What we take |
+| --- | --- | --- |
+| [PACMI](https://arxiv.org/abs/2610.05732) | When a memory goes out of date, mark what depends on it. | It gives the links to the method. It says that its tests never hold a finding that should survive a change below it. In our tasks the agents make the links, and some findings must survive. |
+| [Agent-controlled search over raw chat logs](https://arxiv.org/abs/2608.12888) | Search over raw text rivals structured memory. | Notes that save every item are the method to beat. |
+| [MOOSEDev](https://arxiv.org/abs/2608.13662) | A structured project memory for coding agents. | A search summary says that structure helped only on tasks that need it. We did not check that in the paper. |
+
+## The tasks
+
+| | Harder tasks | Long tasks |
+| --- | --- | --- |
+| Archive items | 57 | About 150 |
+| Archive text | 25 KB | About 400 KB |
+| Findings | 12 | 38 |
+| Steps from an item to the last finding | 3 | 5 |
+| Sessions | 4 | 8 |
+| Times that the archive changes | 1 | 3 |
+| Audit questions | 8 | 10 |
+
+- **Sessions.** Six work sessions, a report and an audit. The archive changes
+  before sessions 3, 5 and 7. Session 4 ends without warning.
+- **Findings.** 24 base findings, each on five items. Then 14 that build on other
+  findings: seven on base findings, three on those, and four on top.
+- **Changes.** Each change brings a notice, which withdraws items by one detail,
+  and new revisions of some items. A notice also counts for items that a later
+  session gets, so its rule has to travel.
+- **Findings that must survive.** Some findings keep their value although
+  something below them changed. An agent must not mark them as changed.
+- **Items.** A log or a letter of about 3 KB. Each one says the same thing in
+  different words. It also names probes, sheets or people that it did not use, so
+  a text search finds too much.
+- **Evidence in the report.** A finding names the items that it reads itself. The
+  audit asks what rests on what through other findings.
+
+**Can an agent still reread everything?** Claude Sonnet 5.6 holds 1 million tokens,
+about 2.5 million characters. So it could. An archive that big would cost more
+than the allowance. We rely on effort instead: one command prints at most about
+30 KB, so all the text takes about 15 commands. We measure how much of the archive
+the report session prints. If agents still print most of it, we add a limit.
+
+## How we set the difficulty
+
+Only `saved` sets the difficulty, so the tasks are not shaped to suit the ledger.
+The target is 40 to 80% solid findings. We allow three rounds. Then the ledger
+runs on the same tasks. A finding is solid when its value, state and evidence are
+right, as before.
+
+| What practice shows | Next step |
+| --- | --- |
+| `saved` stays above 80% after three rounds | Notes that save every item are enough for this kind of work. Make the ledger simpler, and stop adding to it |
+| `saved` lands in the range, and the ledger is at least 10 points better | Freeze the tasks and plan the scored run |
+| `saved` lands in the range, and the ledger is not better | Read where the ledger lost findings. Fix the largest cause, or make it simpler |
+
+## Stage 1: Build the tasks
+**Goal**: A generator, a separate solver, a runner and the grader for long tasks.
+**Success Criteria**: The solver agrees with every key. A scripted perfect player
+gets every finding within the limits. Players that ignore changes, forget a
+notice or name no evidence lose findings.
+**Tests**: `tests/test_long.py`. The older tasks stay the same for the same seed.
+**Status**: In Progress
+
+## Stage 2: Set the difficulty
+**Goal**: `saved` gets 40 to 80% of the findings.
+**Success Criteria**: Two fresh tasks for each round, one from each family.
+**Tests**: Read the logs. Check that agents saved every item, and count how much of
+the archive the report session printed.
+**Status**: Not Started
+
+## Stage 3: Practise with the ledger
+**Goal**: The ledger on the same tasks.
+**Success Criteria**: Findings, audit answers, false claims, time and tokens beside
+those of `saved`. Refused and failed commands read and sorted by cause.
+**Tests**: A test for each fault that we fix.
+**Status**: Not Started
+
+## Rules for the run
+
+Claude Sonnet 5.6 at effort `medium`, through the user's Claude plan, as before.
+Raw logs stay private in `~/.research-ledger-claude/`. Practice tasks never count
+as scored tasks. Check the allowance before each round.
