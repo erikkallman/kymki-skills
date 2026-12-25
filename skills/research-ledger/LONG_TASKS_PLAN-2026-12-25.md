@@ -84,14 +84,15 @@ notice or name no evidence lose findings.
 **Success Criteria**: Two fresh tasks for each round, one from each family.
 **Tests**: Read the logs. Check that agents saved every item, and count how much of
 the archive the report session printed.
-**Status**: In Progress. See [the difficulty rounds](#the-difficulty-rounds).
+**Status**: Stopped on 2026-12-25 after two rounds. `saved` stayed above 80%. See
+[the difficulty rounds](#the-difficulty-rounds).
 
 ## Stage 3: Practise with the ledger
 **Goal**: The ledger on the same tasks.
 **Success Criteria**: Findings, audit answers, false claims, time and tokens beside
 those of `saved`. Refused and failed commands read and sorted by cause.
 **Tests**: A test for each fault that we fix.
-**Status**: Not Started
+**Status**: In Progress. Stopped before the reports. See [the ledger runs](#the-ledger-runs).
 
 ## The difficulty rounds
 
@@ -117,6 +118,34 @@ finding that had changed since, and neither handoff still had it.
 **What we changed for round 2.** Sonnet 5.6 is at the ceiling, and more text will not
 change that. Smaller agents may need structure more. So round 2 uses Claude
 Haiku 5.5 at effort `medium`. Whatever we find then holds for that model.
+
+**Round 2, Haiku 5.5, seed 302, code `6c9bbe5`.** `saved` got 32 and 38 of 38, and all
+20 audit answers. The report sessions reread none of the 124 saved items.
+
+All six lost findings go back to two sentences in our items: "I took a board out of
+batch B-12" and "Rig R7 had firmware 4.1 on it". Haiku decided that these do not say
+which board or rig made the reading, so it kept items that our key drops. It wrote
+that judgement into the handoff. The reading is fair, so we made the sentences
+plain.
+
+**We stop here, one round early.** With both models, every loss that we traced came
+from our own wording. A third round would have to bend the tasks until notes fail,
+and then the result would say more about the bending than about research.
+
+## The ledger runs
+
+The ledger ran with Haiku 5.5 on the two tasks of round 2, on the same code
+(`6c9bbe5`). We stopped both runs by hand when the five-hour allowance ran low, at
+90% and at 97%. Neither had written its report, so there is no score. The logs and
+handoffs are kept. The memo task can go on from the handoff of session 6.
+
+The first six sessions of the memo task show the cost:
+
+| | Saved | Ledger |
+| --- | --- | --- |
+| Seconds | 1,002 | 1,875 |
+| Input tokens | 7,139,168 | 16,080,541 |
+| Output tokens | 224,673 | 388,649 |
 
 ## Rules for the run
 
