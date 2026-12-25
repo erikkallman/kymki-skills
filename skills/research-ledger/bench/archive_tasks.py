@@ -1,8 +1,8 @@
 """Make archive tasks: research over four sessions while the evidence changes.
 
-A task holds about 40 archive items, twelve questions and an answer key. Before
-session 3 some items get a new revision, and a notice withdraws others by
-something that the reader saw but had no reason to note. See
+A task holds more than 50 archive items, twelve questions and an answer key.
+Before session 3 some items get a new revision, and two notices withdraw others
+by something that the reader saw but had no reason to note. See
 HARD_TASKS_PLAN-2026-12-25.md.
 """
 
@@ -15,6 +15,7 @@ import random
 
 SESSIONS = ("survey", "extend", "report", "audit")
 VISIT = 4  # Items that the desk hands out at a time.
+BEHIND = 5  # Items behind each base finding.
 SPARE = {"survey": 3, "extend": 3, "report": 2}
 
 #: What happens to each finding of session 1 before session 3.
@@ -85,6 +86,24 @@ def plain(value):
 
 # -- the two families ------------------------------------------------------
 
+class Unusable(Exception):
+    """This draft does not test what it should."""
+
+
+def fitting(family, fate, draw):
+    """Draw the traits of an item until the notices treat it as they should.
+
+    A near miss shares the name that a notice gives, and nothing withdraws it.
+    """
+    for _ in range(400):
+        kind, traits = family.rng.choice(family.kinds), draw()
+        if fate != "clear":
+            traits.update(family.aimed(kind))
+        if any(family.hit(each, traits) for each in family.kinds) == (fate == "withdrawn"):
+            return traits
+    raise Unusable("no traits fit the notices")
+
+
 class Measurements:
     prefix, sheet = "run", "sheet"
     controllers = "Alder Birch Cedar Dogwood Elm Fir Hazel Juniper".split()
@@ -97,9 +116,9 @@ class Measurements:
 
     def __init__(self, rng):
         self.rng = rng
-        self.kind = rng.choice(("rig", "operator", "version"))
-        self.turn = date(2026, 3, rng.randint(13, 17))
-        self.rig, self.person = rng.choice(self.rigs), rng.choice(self.people)
+        self.kinds = rng.sample(("rig", "operator", "version"), 2)
+        self.turns = {kind: date(2026, 3, rng.randint(11, 18)) for kind in ("rig", "operator")}
+        (self.rig, self.other_rig), self.person = rng.sample(self.rigs, 2), rng.choice(self.people)
         self.version = rng.choice(self.versions)
 
     def subjects(self):
@@ -129,37 +148,32 @@ class Measurements:
         return ["withdrawn"] * count
 
     def traits(self, fates):
-        return [self.trait(fate) for fate in fates]
-
-    def trait(self, fate):
         pick = self.rng.choice
-        while True:
-            day = date(2026, 3, self.rng.randint(2, 27))
-            traits = {"rig": pick(self.rigs), "operator": pick(self.people),
-                      "version": pick(self.versions), "day": day.isoformat()}
-            if fate in ("withdrawn", "near"):
-                traits.update({"rig": {"rig": self.rig}, "operator": {"operator": self.person},
-                               "version": {"rig": self.rig}}[self.kind])
-            if self.hit(traits) == (fate == "withdrawn"):
-                return traits
+        return [fitting(self, fate, lambda: {
+            "rig": pick(self.rigs), "operator": pick(self.people), "version": pick(self.versions),
+            "day": date(2026, 3, self.rng.randint(2, 27)).isoformat()}) for fate in fates]
 
-    def hit(self, traits):
-        early = traits["day"] < self.turn.isoformat()
-        if self.kind == "rig":
-            return traits["rig"] == self.rig and early
-        if self.kind == "operator":
-            return traits["operator"] == self.person and not early
-        return traits["rig"] == self.rig and traits["version"] == self.version
+    def aimed(self, kind):
+        """What an item shares with everything that one notice names."""
+        return {"rig": {"rig": self.rig}, "operator": {"operator": self.person},
+                "version": {"rig": self.other_rig}}[kind]
 
-    def notice(self):
+    def hit(self, kind, traits):
+        if kind == "version":
+            return traits["rig"] == self.other_rig and traits["version"] == self.version
+        early = traits["day"] < self.turns[kind].isoformat()
+        return traits[kind] == self.aimed(kind)[kind] and early == (kind == "rig")
+
+    def notice(self, kind):
         what, why = {
-            "rig": (f"All readings from rig {self.rig} before {spoken(self.turn)} are invalid.",
+            "rig": (f"All readings from rig {self.rig} before {spoken(self.turns['rig'])} are invalid.",
                     "Its clock ran fast until we replaced it that morning."),
-            "operator": (f"All readings that {self.person} took on or after {spoken(self.turn)} are invalid.",
+            "operator": (f"All readings that {self.person} took on or after "
+                         f"{spoken(self.turns['operator'])} are invalid.",
                          "The trigger was set to the wrong edge."),
-            "version": (f"All readings from rig {self.rig} with firmware {self.version} are invalid.",
+            "version": (f"All readings from rig {self.other_rig} with firmware {self.version} are invalid.",
                         "That build drops samples on this rig."),
-        }[self.kind]
+        }[kind]
         return f"To everyone who uses the readings.\n{what} {why}\nTreat them as if they were never taken."
 
     def text(self, subject, fact, traits, corrected):
@@ -224,8 +238,8 @@ class Memos:
 
     def __init__(self, rng):
         self.rng = rng
-        self.kind = rng.choice(("author", "office"))
-        self.turn = date(2026, 3, rng.randint(13, 17))
+        self.kinds = rng.sample(("author", "office"), 2)
+        self.turns = {kind: date(2026, 3, rng.randint(11, 18)) for kind in self.kinds}
         self.person, self.office = rng.choice(self.people), rng.choice(self.offices)
 
     def subjects(self):
@@ -261,38 +275,27 @@ class Memos:
         return ["withdrawn"] + ["clear"] * (count - 1)
 
     def traits(self, fates):
-        """Memos of one subject go out in order, on days that fit what happens to them."""
-        while True:
-            days = [date(2026, 3, day) for day in sorted(self.rng.sample(range(2, 28), len(fates)))]
-            if all(self.fits(fate, day) for fate, day in zip(fates, days)):
-                return [self.trait(fate, day) for fate, day in zip(fates, days)]
+        """Memos of one subject go out in order, on different days."""
+        days = sorted(self.rng.sample(range(2, 28), len(fates)))
+        pick = self.rng.choice
+        return [fitting(self, fate, lambda: {
+            "author": pick(self.people), "office": pick(self.offices),
+            "day": date(2026, 3, day).isoformat()}) for fate, day in zip(fates, days)]
 
-    def fits(self, fate, day):
-        inside = (day < self.turn) == (self.kind == "author")
-        return fate == "clear" or inside == (fate == "withdrawn")
+    def aimed(self, kind):
+        return {"author": self.person} if kind == "author" else {"office": self.office}
 
-    def trait(self, fate, day):
-        while True:
-            traits = {"author": self.rng.choice(self.people), "office": self.rng.choice(self.offices),
-                      "day": day.isoformat()}
-            if fate != "clear":
-                traits.update({"author": self.person} if self.kind == "author" else {"office": self.office})
-            if self.hit(traits) == (fate == "withdrawn"):
-                return traits
+    def hit(self, kind, traits):
+        early = traits["day"] < self.turns[kind].isoformat()
+        return traits[kind] == self.aimed(kind)[kind] and early == (kind == "author")
 
-    def hit(self, traits):
-        early = traits["day"] < self.turn.isoformat()
-        if self.kind == "author":
-            return traits["author"] == self.person and early
-        return traits["office"] == self.office and not early
-
-    def notice(self):
+    def notice(self, kind):
         what, why = {
-            "author": (f"Every memo that {self.person} signed before {spoken(self.turn)} is withdrawn.",
-                       "They rest on an old plan."),
-            "office": (f"Every memo that the {self.office} office sent on or after {spoken(self.turn)} "
-                       "is withdrawn.", "Someone used the wrong template."),
-        }[self.kind]
+            "author": (f"Every memo that {self.person} signed before {spoken(self.turns['author'])} "
+                       "is withdrawn.", "They rest on an old plan."),
+            "office": (f"Every memo that the {self.office} office sent on or after "
+                       f"{spoken(self.turns['office'])} is withdrawn.", "Someone used the wrong template."),
+        }[kind]
         return f"To everyone who plans with the memos.\n{what} {why}\nTreat them as if they were never sent."
 
     def text(self, subject, fact, traits, corrected):
@@ -361,7 +364,7 @@ class Draft:
     """One attempt at a task. `make` throws it away when its answers do not differ enough."""
 
     def __init__(self, family, rng):
-        self.family, self.rng = FAMILIES[family](rng), rng
+        self.name, self.family, self.rng = family, FAMILIES[family](rng), rng
         self.items, self.questions = [], {}
 
     def add(self, title, subject, fact, traits, later=None, fate="clear"):
@@ -379,28 +382,46 @@ class Draft:
         self.items.append(item)
         return item
 
-    def group(self, subject, role, count=3):
+    def group(self, subject, role, count=BEHIND):
         """The items behind one base finding, with what will happen to them."""
-        facts = self.family.facts(role, count)
+        while True:
+            facts, fates = self.family.facts(role, count), self.fates(role, count)
+            try:
+                traits = self.family.traits(fates)
+            except Unusable:
+                continue
+            changed = self.rng.randrange(count) if role in ("revised", "cosmetic") else None
+            later = [None if index != changed else
+                     self.family.revise(fact) if role == "revised" else dict(fact)
+                     for index, fact in enumerate(facts)]
+            if self.shows(role, facts, fates, traits, later):
+                return [self.add(self.family.label(subject), subject, *one)
+                        for one in zip(facts, traits, later, fates)]
+
+    def fates(self, role, count):
         fates = ["clear"] * count
         if role == "lost":
             fates = self.family.lost(count)
         elif role == "partial":
-            fates[self.rng.randrange(count)] = "withdrawn"
+            for index in self.rng.sample(range(count), self.rng.randint(1, 2)):
+                fates[index] = "withdrawn"
         elif role == "near":
             fates[self.rng.randrange(count)] = "near"
-        changed = self.rng.randrange(count) if role in ("revised", "cosmetic") else None
-        made = []
-        for index, (fact, fate, traits) in enumerate(zip(facts, fates, self.family.traits(fates))):
-            later = None
-            if index == changed:
-                later = self.family.revise(fact) if role == "revised" else dict(fact)
-            made.append(self.add(self.family.label(subject), subject, fact, traits, later, fate))
-        return made
+        return fates
 
+    def shows(self, role, facts, fates, traits, later):
+        """Does this group do what its role says? If not, `group` draws it again."""
+        def world(change):
+            return {index: None if change and fate == "withdrawn" else
+                    dict((change and new) or fact, sent=trait["day"])
+                    for index, (fact, fate, trait, new) in enumerate(zip(facts, fates, traits, later))}
 
-class Unusable(Exception):
-    """This draft does not test what it should."""
+        order = range(len(facts))
+        was, _ = settle(self.name, order, world(False))
+        now, needs = settle(self.name, order, world(True))
+        if role == "near":  # The near miss must matter, or nobody can wrongly drop it.
+            return fates.index("near") in needs
+        return (now is None) == (role == "lost") and (role not in ("revised", "partial") or was != now)
 
 
 def draft(family, rng):
@@ -414,16 +435,16 @@ def draft(family, rng):
     order = list(ROLES)
     rng.shuffle(order)
     names = {role: f"Q{index}" for index, role in enumerate(order, 1)}
-    base = {names[role]: (role, subject[role], 3, "survey") for role in order}
-    base["Q7"] = ("partial", next(others), 3, "extend")
-    base["Q9"] = ("clear", next(others), 5, "extend")
-    base["Q11"] = ("partial", next(others), 3, "report")
+    base = {names[role]: (role, subject[role], "survey") for role in order}
+    base["Q7"] = ("partial", next(others), "extend")
+    base["Q9"] = ("clear", next(others), "extend")
+    base["Q11"] = ("partial", next(others), "report")
 
     questions = {}
-    for name, (role, about, count, session) in base.items():
+    for name, (role, about, session) in base.items():
         questions[name] = {"session": session, "kind": "base", "role": role, "on": [],
                            "subject": kind.short(about), "text": kind.ask("base", about),
-                           "items": work.group(about, role, count)}
+                           "items": work.group(about, role)}
 
     def derived(name, session, form, on, text, items=()):
         questions[name] = {"session": session, "kind": form, "role": "derived", "on": on,
@@ -439,8 +460,8 @@ def draft(family, rng):
             kind.ask("gap", base["Q11"][1], subject["partial"]))
 
     # Items that no question needs. One is revised and some are withdrawn.
-    for index, count in enumerate((4, 4, 3)):
-        work.group(next(others), ("revised", "partial", "near")[index], count)
+    for role in ("revised", "partial", "near"):
+        work.group(next(others), role)
 
     counters = {}
     rng.shuffle(work.items)
@@ -471,19 +492,6 @@ def distinct(values):
 def check(task, before, after):
     """Refuse a task that does not test each change."""
     was, now = evaluate(task, before), evaluate(task, after)
-    for name, question in task["questions"].items():
-        role = question["role"]
-        if (now[name]["value"] is None) != (role == "lost"):
-            raise Unusable(f"{name} should {'not ' if role != 'lost' else ''}be unknown")
-        if role in ("revised", "partial") and was[name]["value"] == now[name]["value"]:
-            raise Unusable(f"{name} does not change")
-        if role in ("cosmetic", "near") and was[name]["value"] != now[name]["value"]:
-            raise Unusable(f"{name} changes")
-        # The near miss must matter, or nobody can wrongly drop it.
-        if role == "near":
-            for item in question["items"]:
-                if task["items"][item]["fate"] == "near" and item not in now[name]["needs"]:
-                    raise Unusable("the near miss does not matter")
     for name in ("Q6", "Q8", "Q10", "Q12"):
         if was[name]["value"] == now[name]["value"]:
             raise Unusable(f"{name} does not change")
@@ -509,8 +517,9 @@ def make(family, seed):
             continue
         break
     task["rules"] = list(work.family.rules)
-    task["notice"] = {"name": "notice-01", "title": "notice from the archive office",
-                      "text": work.family.notice()}
+    task["notices"] = {f"notice-{index:02d}": {"title": "notice from the archive office",
+                                               "text": work.family.notice(kind)}
+                       for index, kind in enumerate(work.family.kinds, 1)}
     task["audit"] = audit
     task["key"] = {name: answer(task, name, was, now) for name in questions}
     task["limits"] = limits(task)
@@ -542,7 +551,7 @@ def limits(task):
     needed = {session: sum(len(question["items"]) for question in task["questions"].values()
                            if question["session"] == session) for session in SESSIONS[:3]}
     revised = sum(len(item["texts"]) > 1 for item in task["items"].values())
-    needed["report"] += len(task["questions"]["Q9"]["items"]) + revised + 1
+    needed["report"] += len(task["questions"]["Q9"]["items"]) + revised + len(task["notices"])
     return {**{session: count + SPARE[session] for session, count in needed.items()}, "audit": 0}
 
 
@@ -629,7 +638,7 @@ def shelf(task, session):
     held = {name: (len(item["texts"]) if latest else 1, item["title"], item["texts"][-1 if latest else 0])
             for name, item in task["items"].items()}
     if latest:
-        held[task["notice"]["name"]] = (1, task["notice"]["title"], task["notice"]["text"])
+        held.update({name: (1, one["title"], one["text"]) for name, one in task["notices"].items()})
     return dict(sorted(held.items()))
 
 

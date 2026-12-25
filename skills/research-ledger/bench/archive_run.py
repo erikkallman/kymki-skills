@@ -106,8 +106,8 @@ def task_text(task, session):
         "# The research task", "", listed(questions), "", "## Rules", "", bullets(task["rules"]), "",
         "## The archive", "",
         f"catalogue.md lists every item. Get an item with `python3 desk.py get {first}`. You can name up to "
-        f"{VISIT} items in one command. Each item costs one request, and you have {task['limits'][session]} "
-        "requests in this session.", "",
+        f"{VISIT} items in one command, and the desk gives you more once you have read those. Each item costs "
+        f"one request, and you have {task['limits'][session]} requests in this session.", "",
     ])
     return text + ("\n" + REPORT % (prefix, prefix) if session == "report" else "")
 

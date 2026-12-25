@@ -34,10 +34,10 @@ class Solver:
 
     def __init__(self, titles, known):
         self.titles, self.known = titles, known
-        self.withdrawn = self.read_notice()
+        rules = [self.read_notice(text) for name, text in known.items() if name.startswith("notice")]
+        self.withdrawn = lambda item: any(rule(item) for rule in rules)
 
-    def read_notice(self):
-        text = next((text for name, text in self.known.items() if name.startswith("notice")), "")
+    def read_notice(self, text):
         for pattern, test in (
             (rf"from rig (\w+) before ({DATE})", lambda head, a, b: f"Rig {a}," in head and self.sent(head) < day(b)),
             (rf"that (\w+) took on or after ({DATE})",
@@ -51,7 +51,7 @@ class Solver:
             found = re.search(pattern, text)
             if found:
                 return lambda item: test(item, *found.groups())
-        return lambda item: False
+        raise ValueError(f"no rule in this notice: {text}")
 
     @staticmethod
     def sent(text):

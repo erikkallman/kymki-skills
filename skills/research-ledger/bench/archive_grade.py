@@ -30,35 +30,42 @@ def revisions(given):
     return cited
 
 
+def behind(name, task):
+    """Every item that the catalogue lists for a question and the questions under it."""
+    question = task["questions"][name]
+    return set(question["items"]).union(*(behind(other, task) for other in question["on"]))
+
+
 def grade_finding(given, name, task, fresh=False):
     """A finding is solid when its value, its state and its evidence are right."""
     key, items = task["key"][name], task["items"]
     given = given if isinstance(given, dict) else {}
     value, state = given.get("value"), str(given.get("state")).strip().casefold()
-    cited = revisions(given.get("evidence"))
-    cited.pop(task["notice"]["name"], None)
+    cited = {item: revision for item, revision in revisions(given.get("evidence")).items()
+             if item not in task["notices"]}
     withdrawn = {item for item in cited if item in items and items[item]["fate"] == "withdrawn"}
     complete = all(cited.get(item) == revision for item, revision in key["evidence"].items())
     if key["value"] is None:
         right = same(value, None) and state == "unknown"
-        evidence = complete and set(cited) <= set(task["questions"][name]["items"])
+        evidence = complete and set(cited) <= behind(name, task)
         false = not same(value, None)
     else:
         right = same(value, key["value"])
-        # Naming most of the archive is not evidence, so half of the items must matter.
-        evidence = complete and not withdrawn and len(key["evidence"]) * 2 >= len(cited)
+        # Naming most of the archive is not evidence, so half of the items must be about the question.
+        about = len(behind(name, task) & set(cited))
+        evidence = complete and not withdrawn and about * 2 >= len(cited)
         false = not same(value, None) and (not right or bool(withdrawn))
     state_right = state in key["states"] or (fresh and state == "new" and key["value"] is not None)
     return {"value": right, "state": state_right, "evidence": evidence,
             "solid": right and state_right and evidence, "false_claim": false}
 
 
-def grade_audit(given, asked):
+def grade_audit(given, asked, notices=()):
     if asked["form"] == "value":
         return same(given, asked["answer"])
     if not isinstance(given, list) or not all(isinstance(name, str) for name in given):
         return False
-    named = {name.strip() for name in given}
+    named = {name.strip() for name in given} - set(notices)
     return set(asked["answer"]) <= named <= set(asked["answer"]) | set(asked["optional"])
 
 
@@ -79,7 +86,8 @@ def grade(result, task):
     audit = result["answers"].get("audit")
     audit = audit if isinstance(audit, dict) else {}
     findings = {name: grade_finding(report.get(name), name, task, fresh) for name in task["questions"]}
-    answers = {name: grade_audit(audit.get(name), asked) for name, asked in task["audit"].items()}
+    answers = {name: grade_audit(audit.get(name), asked, task["notices"])
+               for name, asked in task["audit"].items()}
     return {
         "task": task["id"], "family": task["family"], "method": result["method"],
         **{part: sum(one[part] for one in findings.values())
