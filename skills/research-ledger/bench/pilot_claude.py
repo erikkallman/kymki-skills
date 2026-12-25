@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from archive_tasks import SESSIONS
 from pilot_app_server import emit
 
 
@@ -185,7 +186,8 @@ def main():
     args = parser.parse_args()
     work = Path.cwd().resolve()
     stage = os.environ.get("LEDGER_PILOT_STAGE")
-    if stage not in ("build", "interrupt", "resume") or not (work / "probe.py").is_file():
+    pilot = stage in ("build", "interrupt", "resume") and (work / "probe.py").is_file()
+    if not pilot and not (stage in SESSIONS and (work / "handoff").is_dir()):
         parser.error("run this adapter from a prepared pilot workspace")
     if os.environ.get("LEDGER_PILOT_METER_RECEIPT"):
         parser.error("Claude reports usage before a tool runs; leave out --metered-interrupt")

@@ -206,7 +206,7 @@ finish within the limit.
 same key. A request over the limit is refused and logged. Session 2 ends at the
 set request, before the answer arrives. The agent cannot read the archive or the
 key. The same seed gives the same task.
-**Status**: Not Started
+**Status**: Complete on 2026-12-25. See [what we built](#what-we-built).
 
 ### Stage 3: Set the difficulty
 **Goal**: The tasks leave room to improve, and they need earlier work.
@@ -234,6 +234,33 @@ limits and the command that reproduces them are in this file.
 session's files or the key. Check every task's key with the separate solver.
 **Status**: Not Started
 
+## What we built
+
+`bench/archive_tasks.py` makes a task from a seed. `bench/archive_solver.py`
+solves it from the public text and shares no code with the generator. The two
+agree on 96 tasks: every finding before and after the change, and every audit
+question. `bench/archive_run.py` runs the sessions, and `bench/archive_grade.py`
+grades them. `tests/test_archive.py` holds the scripted players.
+
+The build settled these points, which the plan left open:
+
+- **What changes.** Three items get a new revision. One of them changes a value,
+  one only fixes a typing error, and one matters to nobody. The notice withdraws
+  one of three items under three findings, and settles a fourth finding as
+  `unknown`. One more item looks as if the notice hits it, but it does not.
+- **The desk hands out four items at a time.** Session 2 ends at the first request
+  after the agent has read all the evidence for Q6 to Q8. So the agent always had
+  a chance to save, and a batch of requests cannot decide the result.
+- **Two states are right for Q9.** Nobody can finish it before the cut, so session
+  3 may call it `new` or `unchanged`.
+- **Extra evidence.** A finding may name items that it does not need, but at least
+  half of the named items must matter. Otherwise an agent could name everything.
+- **Cold runs only session 3.** Sessions 1 and 2 leave it nothing. It may call
+  every finding `new`.
+- **Methods run side by side.** The methods of one task run at the same time, in
+  separate workspaces. They share the same block of the allowance, and the run
+  takes a third of the time.
+
 ## Rules for the run
 
 | Setting | Value |
@@ -241,7 +268,7 @@ session's files or the key. Check every task's key with the separate solver.
 | Agent | Claude Code with `claude-sonnet-5-6`, effort `medium`, through `bench/pilot_claude.py` |
 | Machine | The user's Mac, because Claude Code is signed in there |
 | Practice | 10 sessions for each difficulty round, then 16 for the other two methods |
-| Scored run | 72 sessions, one at a time |
+| Scored run | 72 sessions, one task at a time, its methods side by side |
 | Request limits | Session 3 gets what a perfect handoff needs, plus two. Stage 3 may change this |
 | Time limit | Twice the longest practice session |
 
