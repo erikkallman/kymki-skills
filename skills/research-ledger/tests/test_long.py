@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -174,6 +175,11 @@ class Players(unittest.TestCase):
 
 
 class Keys(unittest.TestCase):
+    def test_an_unknown_finding_that_builds_on_others_needs_no_items(self):
+        for task in TASKS:
+            keys = [task["key"][name] for name, one in task["questions"].items() if one["on"]]
+            self.assertEqual([key["evidence"] for key in keys if key["value"] is None], [{}])
+
     def test_the_separate_solver_agrees_with_every_key(self):
         for task in TASKS:
             self.assertEqual(disagreements(task, shelf), [])
@@ -203,9 +209,9 @@ class Keys(unittest.TestCase):
         for task in TASKS:
             texts = [item["texts"][-1] for item in task["items"].values() if item["traits"]]
             self.assertGreater(sum(map(len, texts)), 300_000)
-            word = r"[Pp]robe P\d" if task["family"] == "measurements" else r"[Ss]urvey sheet S\d"
+            word = r"[Pp]robe (P\d)" if task["family"] == "measurements" else r"[Ss]urvey sheet (S\d)"
             for text in texts:
-                self.assertRegex(text, f"(?s){word}.*{word}")
+                self.assertEqual(len(set(re.findall(word, text))), 2, "one that it used and one that it did not")
 
     def test_the_same_seed_gives_the_same_task(self):
         self.assertEqual(json.dumps(make("measurements", 101)), json.dumps(TASKS[0]))
@@ -219,6 +225,11 @@ class Instructions(unittest.TestCase):
                     long_run.prompt(method, session) for method in HANDOFFS)
                 for word in ("withdraw", "invalid", "dropped", "no longer count", "notice"):
                     self.assertNotIn(word, text)
+
+    def test_every_session_hears_that_the_first_answers_matter(self):
+        for task in TASKS:
+            for session in SESSIONS[:-1]:
+                self.assertIn("since an agent first gave them", long_run.task_text(task, session))
 
     def test_a_session_does_not_see_later_questions(self):
         for task in TASKS:

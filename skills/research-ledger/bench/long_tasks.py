@@ -71,6 +71,11 @@ def filler(rng, count):
     return told
 
 
+def another(rng, names, used):
+    """A name that the item did not use, so that no item contradicts itself."""
+    return rng.choice([name for name in names if name != used])
+
+
 def paragraphs(rng, sentences):
     """Shuffle the sentences and break them into paragraphs of about five."""
     rng.shuffle(sentences)
@@ -120,9 +125,9 @@ class LongMeasurements(Measurements):
             pick((f"The board is from batch {batch}.", f"I took a board out of batch {batch}.")),
             pick((f"It ran on rig {rig} with firmware {traits['version']}.",
                   f"Rig {rig} had firmware {traits['version']} on it.")),
-            pick(("Probe {} stayed in its box.", "Probe {} is still out for repair.")).format(pick(self.probes)),
-            pick(("I did not touch batch {}.", "Batch {} has not arrived yet.")).format(pick(self.batches)),
-            pick(("Rig {} was taken all day.", "Someone else had rig {}.")).format(pick(self.rigs)),
+            pick(("Probe {} stayed in its box.", "Probe {} is still out for repair.")).format(another(rng, self.probes, probe)),
+            pick(("I did not touch batch {}.", "Batch {} has not arrived yet.")).format(another(rng, self.batches, batch)),
+            pick(("Rig {} was taken all day.", "Someone else had rig {}.")).format(another(rng, self.rigs, rig)),
         ]
         if rng.random() < 0.4:
             told.append(f"A first try gave {value + rng.choice((-1, 1)) * rng.randint(20, 90)} ms, but the trigger "
@@ -196,9 +201,9 @@ class LongMemos(Memos):
             pick((f"The figures come from survey sheet {sheet}.", f"I worked from survey sheet {sheet}.")),
             pick((f"{caller} confirmed it on the phone.", f"I had it on the phone from {caller}.")),
             pick(("Survey sheet {} was missing, so I did without it.",
-                  "I left survey sheet {} alone.")).format(pick(self.sheets)),
+                  "I left survey sheet {} alone.")).format(another(rng, self.sheets, sheet)),
             pick(("{} did not pick up.", "I left a message for {}, with no answer so far.")).format(
-                pick([name for name in self.callers if name != caller])),
+                another(rng, self.callers, caller)),
         ]
         return "\n".join([
             f"From: {traits['author']}, {traits['office']} office",
@@ -499,8 +504,8 @@ def answers(task, at, first, final):
             states = ["new"]
         else:
             states = ["unchanged" if value == was else "changed"]
-        if question["kind"] != "base":
-            needs = question["items"]
+        if question["kind"] != "base":  # A derived finding is unknown because of what is under it.
+            needs = question["items"] if value is not None else []
         elif value is None:
             needs = [item for item in question["items"] if task["items"][item]["gone"]]
         else:

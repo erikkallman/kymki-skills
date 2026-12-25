@@ -135,7 +135,7 @@ class LongSolver:
         below = [self.about(part.removeprefix("the ")) for part in re.split(r", | and ", parts)]
         behind = set(names).union(*(one[2] for one in below))
         if any(one[0] is None for one in below):
-            return None, names, behind
+            return None, [], behind
         last = max(one[0] for one in below)
         return last + (int(by) if by.isdigit() else timedelta(days=WORDS[by])), names, behind
 

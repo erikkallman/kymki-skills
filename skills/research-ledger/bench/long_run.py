@@ -32,11 +32,11 @@ Write answer.json as one object with a field for each finding, {first} to {last}
 - `evidence`: the archive items that the question itself needs, with the revision you used. Leave out the
   items behind the findings that it builds on, and items that no longer count. It can be empty.
 - `state`:
-  - `unchanged`: an earlier session answered it, and the value is still the same.
-  - `changed`: an earlier session answered it, and the value is different now.
+  - `unchanged`: the value is the same as when an agent first answered the question.
+  - `changed`: the value is different from that first answer. It does not matter which session changed it.
   - `new`: this session answers it for the first time.
-  - `unknown`: what still counts cannot settle it. Then `value` is null, and `evidence` names the items
-    that had to be dropped.
+  - `unknown`: what still counts cannot settle it. Then `value` is null, and `evidence` names the items of
+    the question itself that had to be dropped, if it has any.
 """
 
 
@@ -67,7 +67,8 @@ def task_text(task, session):
     return "\n".join([
         "# The research task", "",
         *(["## Questions from earlier sessions", "", listed(before), ""] if before else []),
-        "## Questions for this session", "", listed(now), "", "## Rules", "", bullets(task["rules"]), "",
+        "## Questions for this session", "", listed(now), "", "## Rules", "",
+        bullets([*task["rules"], "The report says which answers have changed since an agent first gave them."]), "",
         "## The archive", "",
         f"catalogue.md lists every item. Get an item with `python3 desk.py get {item}`. You can name up to "
         f"{VISIT} items in one command, and the desk gives you more once you have read those. Each item costs "

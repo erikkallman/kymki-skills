@@ -77,14 +77,14 @@ right, as before.
 gets every finding within the limits. Players that ignore changes, forget a
 notice or name no evidence lose findings.
 **Tests**: `tests/test_long.py`. The older tasks stay the same for the same seed.
-**Status**: In Progress
+**Status**: Complete
 
 ## Stage 2: Set the difficulty
 **Goal**: `saved` gets 40 to 80% of the findings.
 **Success Criteria**: Two fresh tasks for each round, one from each family.
 **Tests**: Read the logs. Check that agents saved every item, and count how much of
 the archive the report session printed.
-**Status**: Not Started
+**Status**: In Progress. See [the difficulty rounds](#the-difficulty-rounds).
 
 ## Stage 3: Practise with the ledger
 **Goal**: The ledger on the same tasks.
@@ -93,8 +93,34 @@ those of `saved`. Refused and failed commands read and sorted by cause.
 **Tests**: A test for each fault that we fix.
 **Status**: Not Started
 
+## The difficulty rounds
+
+**Round 1, Sonnet 5.6, seed 301, code `f1547d7`.** `saved` got 32 and 26 of 38, but
+all 76 values were right. The rest was our fault:
+
+- **State.** We told the agent that `changed` means different from an earlier
+  session. All 16 wrong states compare with the last session, and our key compares
+  with the first answer. Now the format says so, and every session hears it.
+- **Evidence.** We did not say what a finding needs as evidence when it is unknown
+  because of a finding under it. Now it needs none.
+- **Items.** Two items said that they used a survey sheet and that it was missing.
+  The agent noticed. Now an item never names the thing it used as unused.
+
+Fairly read, `saved` got 38 of 38 in both tasks. The report sessions reread none of
+the 121 and 124 items that the agents had saved. So more evidence did not make the
+task hard. The agents kept a list of rules in force, the evidence of each finding
+and a small script.
+
+They lost one thing, the history. Both audits asked for the first answer to a
+finding that had changed since, and neither handoff still had it.
+
+**What we changed for round 2.** Sonnet 5.6 is at the ceiling, and more text will not
+change that. Smaller agents may need structure more. So round 2 uses Claude
+Haiku 5.5 at effort `medium`. Whatever we find then holds for that model.
+
 ## Rules for the run
 
-Claude Sonnet 5.6 at effort `medium`, through the user's Claude plan, as before.
+Claude Sonnet 5.6 at effort `medium` in round 1, and Claude Haiku 5.5 from round 2,
+through the user's Claude plan.
 Raw logs stay private in `~/.research-ledger-claude/`. Practice tasks never count
 as scored tasks. Check the allowance before each round.
