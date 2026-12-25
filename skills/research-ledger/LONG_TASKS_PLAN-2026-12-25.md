@@ -92,7 +92,8 @@ the archive the report session printed.
 **Success Criteria**: Findings, audit answers, false claims, time and tokens beside
 those of `saved`. Refused and failed commands read and sorted by cause.
 **Tests**: A test for each fault that we fix.
-**Status**: In Progress. Stopped before the reports. See [the ledger runs](#the-ledger-runs).
+**Status**: Complete. See [the ledger runs](#the-ledger-runs) and
+[what we decide](#what-we-decide).
 
 ## The difficulty rounds
 
@@ -135,17 +136,61 @@ and then the result would say more about the bending than about research.
 ## The ledger runs
 
 The ledger ran with Haiku 5.5 on the two tasks of round 2, on the same code
-(`6c9bbe5`). We stopped both runs by hand when the five-hour allowance ran low, at
-90% and at 97%. Neither had written its report, so there is no score. The logs and
-handoffs are kept. The memo task can go on from the handoff of session 6.
+(`6c9bbe5`). We stopped both runs on 2026-12-25 when the allowance ran low, and
+finished them the same evening. Each went on from the handoff of its last finished
+session, and the half-done session started again.
 
-The first six sessions of the memo task show the cost:
-
-| | Saved | Ledger |
+| Both tasks together | Saved | Ledger |
 | --- | --- | --- |
-| Seconds | 1,002 | 1,875 |
-| Input tokens | 7,139,168 | 16,080,541 |
-| Output tokens | 224,673 | 388,649 |
+| Solid findings, of 76 | 70 | 72 |
+| False claims | 6 | 4 |
+| Audit answers, of 20 | 20 | 10 (19 with the misplaced file) |
+| Minutes | 52 | 95 |
+| Input tokens | 21.4 million | 52.4 million |
+| Output tokens | 0.70 million | 1.18 million |
+
+**The ledger does not give better findings here.** On the memo task both methods got
+everything. On the measurement task both lost the same four findings to the
+sentence "Rig R7 had firmware 4.1 on it". The ledger is two findings ahead because
+its agent took "I took a board out of batch B-12" to mean the board of the reading.
+That is a reading of my sentence, and the ledger had no part in it. Both handoffs
+name these open questions and give values for the other reading.
+
+**One audit went into the wrong folder.** The agent wrote `handoff/answer.json`, so
+the grader found nothing and gave 0 of 10. That file holds nine right answers. The
+tenth lists Q32, whose item a notice had withdrawn. We keep the 0 as the score.
+
+**The ledger was a second copy.** In the measurement task a script in the handoff
+worked out the answers, from the saved items. The audit agent ran that script and
+called only `list` on the ledger. The memo audit did use `show`.
+
+**No fault in the ledger itself.** We read every refusal in the work sessions. Each
+one was right: unknown fields, a missing file, an unknown option, a claim that does
+not exist, or a state that the evidence did not support.
+
+**What we fixed in the test.**
+
+- **A lost first answer.** Session 4 was cut before the ledger agent saved an
+  answer. Session 5 answered Q19 first, after the archive had changed, so its
+  `unchanged` was true. The grader now accepts that when the session was cut. This
+  moved the ledger from 33 to 34. It also moved the two Sonnet runs of `saved` from
+  32 to 34 and from 26 to 29. No other saved run moved.
+- **Audit questions.** They no longer ask for the first answer of the cut session.
+- **The place of the answer.** `questions.md` now says that answer.json goes next to
+  it, not in `handoff/`.
+
+**What this does not show.** Each method ran once on two tasks with this model. Only
+the ledger lost its fourth session to the planned cut. The `saved` agents asked for
+everything before the last request, so the cut missed them. We also did not test
+work by several agents at the same time, or agents who distrust each other's
+findings.
+
+## What we decide
+
+The first row of the table in [how we set the difficulty](#how-we-set-the-difficulty)
+applies, although we stopped after two rounds. Notes that save every item are enough
+for this kind of work. So we stop adding to the ledger and make it simpler. What to
+keep is the next plan, and the user decides whether to start it.
 
 ## Rules for the run
 
