@@ -347,6 +347,42 @@ One thing differs from the earlier runs. The desk now ends session 2 early in ev
 run, where it did so in three of the four ledger runs. So the test is a little
 harder for `saved`, not easier.
 
+**Result, 2026-12-25: yes.** `saved` got 46 of 48. The agents saved every item
+they got word for word in every run. Code `359ece1`; the rows are in
+`bench/archive_practice.json`.
+
+| | Notes | Saved | Ledger |
+| --- | --- | --- | --- |
+| Solid findings, of 48 | 44 | 46 | 48 |
+| By task, of 12 | 12, 12, 10, 10 | 10, 12, 12, 12 | 12, 12, 12, 12 |
+| Audit answers, of 32 | 27 | 32 | 32 |
+| False claims | 3 | 0 | 0 |
+| Items fetched again | 18 | 0 | 2 |
+| Seconds for each task | 154 | 155 | 283 |
+| Input tokens for each task, thousands | 567 | 547 | 1,416 |
+
+`saved` lost two findings in one task. Session 2 had read their evidence, but it
+ended before the agent wrote the answers down. The next agent got the right values
+and called them new. The ledger lost nothing at the same cut, but two findings in
+one run cannot show a difference.
+
+So on these tasks the ledger costs 1.8 times the time and 2.6 times the input
+tokens, and we see no gain in quality from it.
+
+**Why these tasks cannot show what structure adds.** The whole saved archive is
+about 25 KB. In all four runs, the agents of sessions 3 and 4 printed every saved
+item and worked the answers out again. They did not need to know which finding
+rests on which item, or what an earlier agent had concluded.
+
+**What the next tasks need. Proposed, not approved.** More evidence than one
+session can reread, collected over more sessions. Then the last agent has to find
+the few items that matter for each finding, and has to trust or check earlier
+conclusions. Compare `saved` with the ledger. If the ledger does not win there,
+make it simpler.
+
+Limits: four practice tasks, one run each. We had read the earlier runs on the same
+four tasks before we added this method.
+
 ## Rules for the run
 
 | Setting | Value |

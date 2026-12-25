@@ -270,7 +270,8 @@ operation timings. The paired evaluation measures the full workflow.
 
 **Status** — Planned. Start if Ledger beats both kinds of notes on the
 [harder tasks](HARD_TASKS_PLAN-2026-12-25.md#how-the-result-picks-the-next-step).
-The first version of these tasks was too easy to tell (2026-12-25).
+The first version of these tasks cannot tell (2026-12-25). Notes that save every
+item did as well as the ledger, because the last agent can reread all the evidence.
 
 Build a coordinator that picks ready work, saves results and resumes after
 interruption. Start with one objective, explicit acceptance and stop rules,
