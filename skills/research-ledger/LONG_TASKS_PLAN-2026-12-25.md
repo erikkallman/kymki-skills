@@ -193,6 +193,9 @@ applies, although we stopped after two rounds. Notes that save every item are en
 for this kind of work. So we stop adding to the ledger and make it simpler. What to
 keep is the next plan, and the user decides whether to start it.
 
+On 2026-12-26 we began to [discuss what simpler means](SIMPLIFY-2026-12-26.md). That
+document also says where this rule is weak.
+
 ## Rules for the run
 
 Claude Sonnet 5.6 at effort `medium` in round 1, and Claude Haiku 5.5 from round 2,
