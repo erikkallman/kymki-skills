@@ -19,6 +19,7 @@ written by somebody else.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -347,6 +348,37 @@ class ListCountsWhatStands(EntryCase):
         self.cli("supersede", "--claim", claims[2], "--replaces", claims[1], "--reason", "newer")
         row = self.cli("list")["hypotheses"][0]
         self.assertEqual((row["supports"], row["inactive"]), (1, 2))
+
+
+class ReadFromAnotherFolder(EntryCase):
+    """`--cwd .` stored paths that only made sense in the folder of the run."""
+
+    def at(self, folder, *args):
+        done = subprocess.run(
+            [sys.executable, "-m", "ledger", "--db", str(self.db), "--agent", "a", "--session", "s"]
+            + [str(part) for part in args], cwd=str(folder), env=dict(os.environ, PYTHONPATH=str(ROOT)),
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return json.loads(done.stdout)
+
+    def test_a_run_keeps_its_state_wherever_it_is_read(self):
+        work, other = self.root / "work", self.root / "other"
+        (work / "src").mkdir(parents=True)
+        other.mkdir()
+        (work / "data.txt").write_text("9")
+        (work / "src" / "code.txt").write_text("one")
+        (work / "claim.json").write_text(json.dumps({
+            "form": "prose", "body": "it is 9", "falsifier": "not 9", "names": ["it"],
+            "hypothesis": self.hypothesis(), "direction": "supports", "proof_kind": "execution",
+            "proof_body": {"command": ["cat", "data.txt"], "watch": ["src"],
+                           "expect": {"value": 9, "tolerance": 0}}}))
+        run = self.at(work, "record", "--from", "claim.json", "--trusted-local", "--cwd", ".")["run"]
+        for folder in (work, other):
+            self.assertEqual(self.at(folder, "show", run["seq"])["state"], "fresh")
+        (work / "data.txt").write_text("8")
+        self.assertEqual(self.at(other, "show", run["seq"])["state"], "stale")
+        (work / "data.txt").unlink()
+        self.assertEqual(self.at(other, "show", run["seq"])["state"], "stale")
 
 
 class UnrunProofs(EntryCase):

@@ -364,3 +364,11 @@ Stage 5 comes last.
   more text than the claim itself. An agent that finds a duplicate lets the older claim
   replace its own with `supersede`, not `retract`, so a reader learns where to look. And
   the overview saves little space (see stage 2).
+- **2026-12-27, a fault found while building the small tasks**: a command run with
+  `--cwd .` stored the names of its files without their folder. A reader in another
+  folder then saw the proof as stale, although nothing had changed. The ledger now stores
+  full paths. For older runs it looks in the folder where the command ran. We first tried
+  paths that start at the ledger's folder. We dropped that, because it also rewrote the
+  path of the interpreter, and full paths need less code.
+- **2026-12-27, the trial runs on Streamyboi**: the user chose the machine. The trial
+  compares the skill at `5233481`, from before stage 1, with the skill of today.

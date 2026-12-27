@@ -1556,6 +1556,19 @@ class Ledger(Projections):
         return [path if os.path.isabs(path) else os.path.relpath(start / path, folder)
                 for path in given]
 
+    @staticmethod
+    def _code_file(path: str, captured: dict):
+        """Where a file that a Run pinned is now, or None.
+
+        Runs made with `--cwd .` once held a path without its folder. Look for
+        those where the command ran, and then where the reader stands.
+        """
+        ran_in = (captured.get("execution") or {}).get("cwd") or "."
+        for folder in (Path(ran_in), Path.cwd()):
+            if (folder / path).is_file():
+                return folder / path
+        return None
+
     def review_execution(self, kind, body, cwd=None, timeout=None, *, isolated=False, **scope):
         if kind != "execution":
             raise Invalid("only an execution proof can run")
@@ -1632,7 +1645,9 @@ class Ledger(Projections):
                 inputs=inputs,
                 tools=body.get("tools", ()),
                 cwd=self._path.parent,
-                code=sandbox["runtime_files"] if sandbox else code_in(body["command"], cwd=work_dir),
+                # Full paths, so that a reader in any folder finds the same files.
+                code=(sandbox["runtime_files"] if sandbox
+                      else code_in(body["command"], cwd=os.path.abspath(work_dir))),
                 watch=watched,
             )
             if body.get("tools"):
@@ -1851,9 +1866,10 @@ class Ledger(Projections):
             was = captured.get("code", {})
             now = {}
             for path, seen in was.items():
-                if not Path(path).is_file():
+                found = self._code_file(path, captured)
+                if found is None:
                     return answer("stale", "%s is gone since this run" % path)
-                now[path] = hash_file(path)
+                now[path] = hash_file(found)
                 if now[path] != seen:
                     return answer("stale", "%s changed since this run" % path)
 
