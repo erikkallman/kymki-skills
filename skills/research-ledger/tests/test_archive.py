@@ -406,6 +406,7 @@ class Sessions(unittest.TestCase):
             work = Path(tmp) / "work"
             archive_run.prepare(work, TASKS[0], "ledger", "survey", None)
             self.assertTrue((work / "toolkit" / "SKILL.md").is_file())
+            self.assertTrue((work / "toolkit" / "references" / "rare-commands.md").is_file())
             self.assertTrue((work / "toolkit" / "ledger" / "store.py").is_file())
             files = "".join(path.read_text() for path in work.glob("*") if path.is_file())
             for item in TASKS[0]["items"].values():

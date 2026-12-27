@@ -5,7 +5,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tempfile
@@ -306,36 +305,6 @@ signal.pause()
             trials = json.loads((output / "results.json").read_text())
             self.assertEqual({row["arm"] for row in trials}, {"notes", "ledger"})
             self.assertTrue(all(row["grade"]["score"] == 100 for row in trials))
-
-    def test_commands_for_saving_one_finding_work_as_printed(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / "saved").mkdir()
-            (work / "data").mkdir()
-            readings = work / "data" / "readings.json"
-            readings.write_text('{"values": [3, 9]}')
-            env = dict(os.environ, PYTHONPATH=str(BENCH.parent), AGENT="a", SESSION="s",
-                       PYTHONDONTWRITEBYTECODE="1")
-
-            def shell(text):
-                done = subprocess.run(["bash", "-c", text], cwd=work, env=env,
-                                      capture_output=True, text=True)
-                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-                return json.loads(done.stdout)
-
-            ledger = 'python3 -m ledger --db saved/research.db --agent a --session s '
-            shell(ledger + "init")
-            section = re.search(r"^## Save one finding\n(.*?)^## ",
-                                (BENCH.parent / "SKILL.md").read_text(), re.S | re.M).group(1)
-            ask, search, save = re.findall(r"```bash\n(.*?)```", section, re.S)
-            question = shell(ask)["hypothesis"]
-            token = shell(search)["token"]
-            seen = shell(save.replace("h_4d5e6f", question).replace("t_1a2b3c", token))
-            self.assertEqual(seen["run"]["verdict"], "pass")
-            show = ledger + f"show {seen['run']['seq']}"
-            self.assertEqual(shell(show)["state"], "fresh")
-            readings.write_text('{"values": [3, 50]}')
-            self.assertEqual(shell(show)["state"], "stale")
 
     def test_missing_codex_host_invalidates_even_a_completed_turn(self):
         with tempfile.TemporaryDirectory() as tmp:

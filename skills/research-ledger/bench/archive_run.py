@@ -197,6 +197,7 @@ def prepare(work, task, method, session, previous, kit=KIT):
         shutil.copytree(ROOT / "ledger", work / "toolkit" / "ledger",
                         ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "SKILL.md", work / "toolkit" / "SKILL.md")
+        shutil.copytree(ROOT / "references", work / "toolkit" / "references")
     if session == "audit":
         (work / "questions.md").write_text(kit.task_text(task, session), encoding="utf-8")
         return

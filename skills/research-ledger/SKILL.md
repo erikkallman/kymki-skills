@@ -5,82 +5,72 @@ description: Record small verifiable claims against a hypothesis in a SQLite led
 
 # Research ledger
 
-Every claim here carries a way to prove it. The store runs the ones it can run
-and refuses to take your word for those.
+Every claim here carries a way to prove it. The ledger runs the proofs that are
+commands, and it does not take your word for those.
 
-## Skip this when it does not pay
+Skip it for one session with one answer and nothing to hand over. Then write the
+answer. The ledger pays off when somebody comes back.
 
-One session, one answer, nothing to hand over: write the answer. This costs a
-search and a write per claim, and it earns that back only when someone returns.
+## Run it
 
-## Enter by seeing what is there
+The examples write `ledger` for this:
 
-If the project has no ledger yet, create one. Every other command refuses until
-you do:
-
-```bash
-python3 -m ledger --db research.db init
+```
+python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION"
 ```
 
-Otherwise start by listing what it holds:
+Give each agent and each session its own name. A new project
+needs `ledger init` once. Answers are JSON. A refusal has `error` and a non-zero exit,
+and writes nothing. Read the reason and fix the claim.
+
+## Start with what is there
 
 ```bash
-python3 -m ledger --db research.db list
+ledger overview
 ```
 
-Every hypothesis, its state, and how many claims bear on it each way. Start
-here, because the dossier needs an id and this is where you learn one. It also
-shows the settled ones, which nothing else does: a question already refuted is
-the one you most want to not ask again.
+It shows the questions to check next, in order, then those that nobody has
+judged, those that wait, and the settled ones. Read the settled ones too, so you
+do not ask them again. `totals` counts everything. `--limit` shows more open
+questions, and `--offset 50` the next page of settled ones.
 
-`total` is the size of the store and not the size of the page. When it exceeds
-the rows you were handed, `--offset 50` shows the next page.
+`live` names proofs that run right now. `abandoned` names proofs whose agent
+stopped. That work is free again.
 
-Then read the dossier of whichever you are picking up:
+Then read the question that you pick up, before you plan anything:
 
 ```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" dossier <hypothesis>
+ledger show h_4d5e6f
 ```
 
-It is capped, so it costs the same on a store of thirty claims and a store of
-five thousand. Read it before you plan anything. It tells you what is supported,
-what is refuted, what is broken, what has gone stale, what nobody has proved
-yet, and where two agents disagree.
+It says what supports the question, what refutes it, and what is `unproven`,
+`failed`, `broken`, `stale` or in dispute. `status` says why somebody settled it
+or put it off.
 
-Then check what is waiting:
+- `counts` is what agents said. `evidence` is what stands: claims that nobody
+  withdrew or replaced, each with a fresh passing run. The gap is the work left.
+- The lists are cut at five. `--cap 20` shows more.
+
+Before you start to test something, look for an answer that exists:
 
 ```bash
-python3 -m ledger --db research.db wake
+ledger search "highest reading"
 ```
 
-This shows each wake check, its author and its approval digest. Follow
-[local execution review](#review-local-execution) before running a wake check.
+## Save a finding
 
-## Save one finding
-
-Three calls save one finding. Run them from your project folder.
-
-First add the question. Do this once, and keep the ID it returns:
+First add the question, once. Keep the ID that it returns.
 
 ```bash
-python3 -m ledger --db saved/research.db --agent "$AGENT" --session "$SESSION" \
-  hypothesis --statement "every reading stays within the limit" \
+ledger hypothesis --statement "every reading stays within the limit" \
   --falsifier "one reading above the limit"
 ```
 
-Then search for the finding, and keep the token:
+**When a command can prove it**, save the claim and run the command in one call:
 
 ```bash
-python3 -m ledger --db saved/research.db --agent "$AGENT" --session "$SESSION" \
-  search "the highest reading is 9"
-```
-
-If a candidate already says it, add your proof to that claim. If not, save the
-claim and run its proof in one call:
-
-```bash
-cat > saved/claim.json <<'EOF'
-{"hypothesis": "h_4d5e6f", "direction": "supports", "token": "t_1a2b3c",
+cat > claim.json <<'JSON'
+{"hypothesis": "h_4d5e6f", "direction": "supports",
  "form": "prose", "body": "the highest reading is 9",
  "falsifier": "a reading above 9", "names": ["readings"],
  "proof_kind": "execution", "proof_body": {
@@ -88,410 +78,222 @@ cat > saved/claim.json <<'EOF'
    "import json, sys; print(max(json.load(open(sys.argv[1]))['values']))",
    "data/readings.json"],
   "expect": {"value": 9, "tolerance": 0}}}
-EOF
-python3 -m ledger --db saved/research.db --agent "$AGENT" --session "$SESSION" \
-  observe --from saved/claim.json --trusted-local --cwd .
+JSON
+ledger record --from claim.json --trusted-local --cwd .
 ```
 
-- Use `--trusted-local` only for a command you wrote, and only when your caller
-  allows local execution. Otherwise follow
-  [local execution review](#review-local-execution).
-- A proof runs in the ledger's folder unless you pass `--cwd`. Pass it again
-  when you `run` the proof later.
-- Read each source file where it is, and name it as an argument, as above. The
-  store hashes it, and the run goes stale when the file changes. Do not copy it.
-- `expect` also takes `stdout_contains`, `at_least`, `at_most` and `exit_code`.
-- One line of code proves most findings. Write a script only when you need one.
-- To save several findings, put their searches in one shell command. Put their
-  saves in the next.
-- Ranking, status, readback and artifacts help with long work. One finding does
-  not need them.
+Use `--trusted-local` only for a command that you wrote, and only when your caller
+allows local execution. Otherwise see [approval](#approve-a-command-before-it-runs).
+Without either flag, the claim is saved and nobody has tested it.
 
-## Order the questions before you check any of them
-
-A store full of open questions is not a plan. Judge each one twice, and say why
-both times:
+**When you judge it yourself**, give the verdict and why:
 
 ```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  triage h_4d5e6f --cost cheap --consequence decisive \
-  --reason "one abstract settles whether the framework already exists"
+cat > claim.json <<'JSON'
+{"hypothesis": "h_4d5e6f", "direction": "supports",
+ "form": "prose", "body": "the maker allows readings up to 12",
+ "falsifier": "a data sheet with another limit", "names": ["readings", "limit"],
+ "proof_kind": "citation", "horizon_days": 90, "proof_body": {
+  "source": "https://example.org/sheet.pdf", "quote": "max. 12", "read_on": "2026-12-27"},
+ "verdict": "pass", "note": "table 2 on page 4 gives the limit"}
+JSON
+ledger record --from claim.json
 ```
 
-`--cost` is what getting evidence takes: `cheap`, `moderate`, `expensive`.
-`--consequence` is what refuting it settles: `decisive` kills a line,
-`narrowing` shrinks it, `minor` adjusts it.
+The answer tells you what to do next:
 
-Then read the order:
+- `similar` holds the three closest claims. The ledger searches at every save. If
+  one of them is your finding, see [two claims that say one thing](#correct-a-claim).
+- `unrun_proofs` and `unattested_proofs` hold the proofs that nobody has tested. A
+  claim proves nothing until somebody does.
 
-```bash
-python3 -m ledger --db research.db queue
-```
+Lost the answer? Send the same save again. It writes nothing twice, but it does run a
+command again. So first look with `show` if the proof has a run.
 
-Decisive first, and cheapest first within that. A question that can kill a line
-is answered before the line is built on, and an expensive decisive check still
-outranks a cheap minor one, because refining a line before knowing it is alive
-is the more expensive mistake.
+A JSON list saves several claims at once, or none if one is refused. Run their
+commands after with `run`.
 
-Questions nobody has judged come back in their own list rather than ranked last.
-An ordering cannot place a question nobody has judged, and burying it at the
-bottom pretends otherwise.
+### What a claim needs
 
-Both judgements are guesses. Re-triage when you learn better; the store keeps
-every judgement, so a later agent can see that somebody changed their mind and
-why. It refuses a rank with no reason, and refuses to order a question that is
-already settled.
-
-## Write each claim when you make it
-
-There is no closing step, and you must not invent one. The sessions that learn
-the most are the sessions that run out of context, so a claim you plan to write
-at the end is a claim that may never exist.
-
-Search first, then record. Use a fresh search token from the same agent and
-session for each claim write. If you lose the response to `record`, resend the
-same request with its original token. The store returns the existing claim ID.
-
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  search "residual below 1e-8"
-```
-
-Read the candidates it returns. If one of them is your claim, add your proof to
-it instead of writing a new one:
-
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  proof --claim c_1a2b3c --kind execution \
-  --body '{"command": ["pytest", "-q", "test_solver.py"], "expect": {"exit_code": 0}}'
-```
-
-A claim needs nine things, and nine things on one shell line is one typo from a
-refusal that discards all nine. Write them to a file instead:
-
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  record --from claim.json
-```
-
-Same field names as the flags, with `names` and `proof_body` as their natural
-JSON. A key it does not recognise is refused rather than dropped, so a typo in
-a field name cannot quietly cost you the field.
-
-Two proofs of one claim by different routes are corroboration, and the store
-counts them. Two claims saying one thing are a mess nothing can count.
-
-## Two ways to pay less for writing
-
-A claim used to cost two processes when you proved it, `record` then `run`, and
-python starting up is most of that cost. Both of these cut it.
-
-**One commit path for a proved claim.** Inspect an `observe` request with the
-same fields as `record`:
-
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  observe --from claim.json
-```
-
-After [local execution review](#review-local-execution), add
-`--approve-local APPROVAL` to record the claim and run its proof. The store
-checks the claim before it launches the command. If you lose the response to
-`observe`, inspect the proof's runs before deciding whether to call it again.
-
-**One commit for a batch.** Hand `record --from` a JSON list with a separate
-search token for each claim. If a write in the batch fails, the transaction
-rolls back both the claims and their token use.
-
-This does not license batching at the end of a session. A claim you plan to
-write later is a claim that may never exist, and that rule has not moved. Batch
-the claims you make together, in the moment you make them.
-
-## Read a record before you act on it
-
-```bash
-python3 -m ledger --db research.db show c_1a2b3c
-```
-
-One command for every kind, and the id says which: `c_` a claim, `p_` a proof,
-`h_` a hypothesis, `sha256:` an artifact, and a bare number a run. Anything else
-is a file or a source that a proof names:
-
-```bash
-python3 -m ledger --db research.db show data/readings.json
-```
-
-For a claim, an artifact, a file or a source, `dependents` lists every claim that
-rests on it, and says which are still supported. Read it before you retract a
-claim or replace a file, and when somebody withdraws a source.
-
-Use [local execution review](#review-local-execution) before running a stored
-proof.
-
-Ask a run whether it still holds, and it answers fresh, stale or aged, with the
-reason. Ask an artifact whether it still matches the hash that names it.
-
-## See what somebody left behind
-
-```bash
-python3 -m ledger --db research.db leases
-```
-
-A live lease says who is working. An expired lease nobody released is the record
-of an agent that stopped mid-run, and the work it held is free again.
-
-## Connect and correct
-
-A claim bears on one hypothesis when you record it. Attach it to another when
-you find that it does. The same fact often supports one and refutes another:
-
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  bears --claim c_1a2b3c --hypothesis h_4d5e6f --direction refutes
-```
-
-The rest, each with a reason, because a correction nobody explained is worse
-than the error:
-
-```bash
-... rephrase --claim c_1a2b3c --body "clearer wording" --reason "unreadable"
-... contradict --claim c_1a2b3c --with c_9f8e7d --reason "both cannot hold"
-... supersede --claim c_9f8e7d --replaces c_1a2b3c --reason "tighter bound"
-... merge --retract 4 --reason "different solvers after all"
-```
-
-`rephrase` does not make a second claim, and the earlier wording stays readable.
-`supersede` leaves the old claim readable too, and drops it from the current
-view.
-
-## What a claim needs
-
-| field | rule |
+| Field | Rule |
 | --- | --- |
-| body | one assertion, small enough to stand or fall alone |
-| falsifier | what would make it false; without one it is a note |
-| names | the canonical names it is about, or no later query finds it |
-| proof | at least one, of a known kind |
-| relevance | which hypothesis it bears on, and whether it supports or refutes |
+| `body` | One assertion, small enough to stand or fall alone. Write it under the `plain` skill |
+| `form` | `prose`, `quantity` (value, unit, tolerance) or `relation` (an equation with its symbols) |
+| `restatement` | One readable sentence, for `quantity` and `relation` |
+| `falsifier` | What would make it false. The tolerance does this for a `quantity` |
+| `names` | What it is about, in the names that earlier claims use |
+| `direction` | `supports`, `refutes` or `neutral` |
 
-Forms: `prose` for a sentence, `quantity` for a value with a unit and a
-tolerance, `relation` for an equation with its symbols. A quantity's tolerance
-is its falsifier. Anything that is not prose needs a restatement a reader can
-follow.
-
-## Proof kinds
-
-| kind | what it holds | who judges |
+| `proof_kind` | `proof_body` | Who judges |
 | --- | --- | --- |
-| `execution` | a command, where its number is, and what must be true of it | the store runs it |
-| `derivation` | premises as a list of claim ids, and the steps | you attest |
-| `citation` | source, quote, date read, and a horizon in days | you attest |
-| `measurement` | a procedure and when it was observed | you attest |
+| `execution` | `command`, `expect`, and `read` or `watch` if needed | The ledger. It refuses your verdict |
+| `derivation` | `premises`, a list of claim IDs, and `steps` | You |
+| `citation` | `source`, `quote`, `read_on`, with `horizon_days` beside it | You |
+| `measurement` | `procedure`, `observed_at` | You |
 
-Build one finding on another with a `derivation`, and name every claim it needs.
-The conclusion then loses its support when one of them does, and gets it back
-when that claim passes again.
+Build one finding on another with a `derivation`, and name every claim it needs. It
+loses its support when one of them does, and gets it back when that claim passes
+again.
 
-## Review local execution
+### When to save
 
-The store decides execution verdicts. Start with a preview:
+Save each finding when you make it. There is no closing step. A session that runs
+out of context never writes what it planned to write at the end.
 
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" run p_9f8e7d
-```
+- **A dead end is a finding**, and a later agent needs it most. Write it so it can
+  break: "solver S with tolerance T does not reach 1e-8 on case C within 200
+  iterations", not "I tried S and it was slow".
+- **Ideas too vague to test** go into one claim, with a derivation that says what
+  each one lacks. That stops the next session from having them all again.
 
-Review the command, author, working directory, inputs, and tool commands.
-For explicitly authorized local execution, repeat the request with
-`--approve-local APPROVAL` using the returned digest. For a wake check, use
-`wake --run --approve-local APPROVAL` with that check's digest. Review the
-request again if a changed digest causes a refusal.
+## Let the ledger check the number
 
-Both approval flags and the `--trusted-local` compatibility flag run commands
-with local user permissions. A digest identifies a request. Get authorization
-from the caller or execution policy before using it. Leave unattended
-execution to an isolated runner.
-
-The store records the exit code, the output, the input hashes, and a fingerprint
-of the machine. A run that could not start is an error, not a failure.
-
-It also hashes every file your command names, the first word included, and the
-run goes stale when one of them changes. So edit a script and the proofs over it
-stop counting, rather than passing over code nobody has read. Registering the
-script as an artifact does not do this: the artifact is a copy the store keeps,
-and the command runs the original.
-
-It pins what you name, not what your command compiles or imports. If your command
-builds source it never mentions, name that source:
+Never claim a number that you read with your eyes. Let a command print it, say
+where it is, and state the limit in `expect`:
 
 ```json
-{"command": ["cargo", "run", "--manifest-path", "solver/Cargo.toml", "--", "losses"],
- "watch": ["solver/src"],
- "read": {"after": "final loss:"},
- "expect": {"at_most": 1e-8}}
-```
-
-Watched paths start where the command runs, so `--cwd` moves both. A watched file
-is hashed. A watched directory is hashed whole, so a new file or a
-rename inside it counts. Point it at source, not at a build tree: above 500 files
-the store refuses it.
-
-What does **not** make a run stale: the interpreter you read the store with, the
-architecture of that interpreter, and a commit that touched nothing your command
-reads. Those went into the digest once and marked 176 of one real store's 210
-runs stale, which taught nobody anything. They stay in the record, because they
-are what you need when a run passed in August and fails in March.
-
-## Say what must be true, not that a script passed
-
-An `expect` block takes `exit_code`, `stdout_contains`, `value` with
-`tolerance`, `at_least`, and `at_most`. Nothing else: a key the store does not
-read is a check nobody performs.
-
-When your command prints the number, say where it is with `read`:
-
-```json
-{"command": ["./checks/no_reported_state_spread.sh"],
+{"command": ["./checks/spread.sh"],
  "read": {"after": "entries across three phrasings:"},
  "expect": {"at_most": 0}}
 ```
 
-`{"json": "speedup"}` reads a named field from JSON output, and a dotted name
-reaches a nested one. `{"after": "total:"}` reads the number following a label,
-on that label's own line. With no `read` the store scans backward for a line
-that is a number on its own, which is how proofs written before this work.
+- `expect` takes `value` with `tolerance`, `at_least`, `at_most`,
+  `stdout_contains` and `exit_code`.
+- `read` takes `{"after": "total:"}` for the number after a label, or
+  `{"json": "result.speedup"}` for a field. Without it, the ledger takes the last
+  line that is only a number.
+- Do not compare inside your script. Then the ledger only learns that something
+  exited non-zero, and the number is lost.
+- One line of code proves most findings.
 
-Do not put the comparison inside your script. A script that works out a number
-and exits non-zero when it is too high leaves the store holding one fact: that
-something exited non-zero. The number is gone and so is the bar. Print the
-number, name where it is, and state the bar. Then the run records `0.0 is at
-most 0`, and a reader six months later knows what was tested.
+A run goes `stale` when a file that the command names changes, scripts included. A
+stored copy of a script does not do this. The ledger does not see what your command
+compiles or imports. Name that in `watch`, beside `command`: `"watch": ["solver/src"]`.
+Watch source, not a build folder. Above 500 files the ledger refuses.
 
-## Expensive work makes an Artifact, not a Proof
+A proof runs in the ledger's folder unless you pass `--cwd`. Pass it again when you
+`run` the proof later.
 
-A four-hour benchmark is how data came to exist. Record the data, then write
-cheap extraction proofs over it:
+## Approve a command before it runs
 
-```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  artifact results/run7.csv
-```
-
-Never claim a number you read with your eyes. Write the extraction as a command
-and let the store compare it against your stated value and tolerance. That
-friction is why the number still means something in six months.
-
-## A candidate with no falsifier is not a claim, and is still worth keeping
-
-An exploratory session mostly produces things too vague to falsify. The store
-will not take them, and it is right not to.
-
-Do not let them evaporate. Write the dropped candidates as one claim, with a
-derivation proof saying what each was missing. "These five framings have no
-falsifier I could write, for these reasons" is a finding, and it stops the next
-session regenerating all five.
-
-## Record what did not work
-
-A dead end is a claim, and it is the one a later agent needs most. State it so
-it can break: "solver S with tolerance T does not reach 1e-8 on case C within
-200 iterations", not "I tried S and it was slow".
-
-## Defer with a wake condition
-
-The store refuses a deferral that has none. Say what has to become true and how
-to test it cheaply:
+A stored command is text that somebody else may have written, and it runs with your
+rights. Look at it first. This runs nothing:
 
 ```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  status h_4d5e6f --set deferred --reason "waiting on the March data" \
-  --wake-when "the March dataset is published" \
-  --wake-check "test -f data/march.csv"
+ledger run p_9f8e7d
 ```
 
-## Leave one readback
-
-The dossier hands you one ageing claim. Say whether you could act on it without
-asking anyone. Pass `--usable` if you could. If you could not, say what was
-missing:
+Check the command, its author, the folder and the files. If your caller allows it,
+repeat the call with the code that came back:
 
 ```bash
-python3 -m ledger --db research.db --agent "$AGENT" --session "$SESSION" \
-  readback c_1a2b3c --unusable --note "which case is C?"
+ledger run p_9f8e7d --approve-local APPROVAL
 ```
 
-This is the only signal the store has about wording, so it only works if you are
-honest when a claim defeats you.
+`record --run` and `wake` work the same way. If the code no longer fits, something
+changed, so look again. The code names a request. It does not give you permission.
+Leave work without a person near to an isolated runner.
 
-## Composition
+A run that could not start is an error, not a failure.
 
-Load `plain` and write the body and the restatement under it. The store checks
-structure and never wording, on purpose: a word list guesses at confusion before
-any reader is confused.
+## Read before you act
 
-## What each command returns
+```bash
+ledger show c_1a2b3c
+```
 
-One key holds one kind of thing, across every command. A key naming a thing
-holds that thing's id, always a string. A row sits under a key naming the row.
-A bare lifecycle word is a `state`. Nothing comes back bare, so you never have
-to know which command you ran in order to read the answer.
+`show` reads any single thing: a claim `c_`, a proof `p_`, a question `h_`, a stored
+file `sha256:`, a run by its number, or a file or source by its name. A run answers
+`fresh`, `stale` or `aged`, and why.
 
-| command | returns |
-| --- | --- |
-| `init` | `ledger`, `schema` |
-| `hypothesis` | `hypothesis` id, `status` row |
-| `status` | `status` row, whether you read it or set it |
-| `triage` | `triage` seq, `hypothesis` id, `cost`, `consequence` |
-| `queue` | `next` list, `unjudged` list, `ranked_total`, `unjudged_total` |
-| `search` | `token`, `candidates` list |
-| `record` | `claim` id and `proofs` list, or `claims` list when you hand it a list |
-| `observe` | `execution` preview and `approval`, or `claim` id, `proof` id, `run` row after approval |
-| `proof` | `proof` id |
-| `run` | `execution` preview and `approval`, or `run` row after approval |
-| `attest` | `run` row |
-| `grade` | `claim` id, `grade`, `names`, `body`, `stated`, `unrun_proofs` |
-| `dossier` | `hypothesis` id, `subject` row, `declared_state`, `computed_state`, `counts`, `evidence`, and the lists |
-| `show` | `kind`, the id under its own key, `subject` row, `state`, and what hangs off it; `dependents` for a claim, an artifact or a source |
-| `leases` | `live` list, `abandoned` list |
-| `bears` | `claim` id, `hypothesis` id, `direction` |
-| `rephrase` | `claim` id, `phrasing` seq |
-| `contradict` | `contradiction` seq |
-| `supersede` | `supersession` seq |
-| `list` | `hypotheses` list, `total`, `offset` |
-| `wake` | `wake` list, `ran_checks` |
-| `readback` | `readback` seq |
-| `retract` | `retraction` seq |
-| `artifact` | `artifact` digest, `state` |
-| `purge` | `artifact` digest, `state` |
-| `merge` | `merge` seq |
+`dependents` lists every claim that rests on a claim, a file or a source. Read it
+before you withdraw a claim, replace a file or lose a source.
 
-A refusal is the one other shape: `error` and `refused`, with a non-zero exit.
+## Correct a claim
 
-The rule is held by `tests/test_shapes.py`, which walks the commands, collects
-every key and the kind under it, and fails on any key carrying two kinds. It
-was written after three parsers were written wrong in one session, because
-`hypothesis` was an id in most places and a row in the dossier, and `status`
-was a row in one place and a bare word in two others.
+Give each correction a reason. Nothing is deleted, and the old claim stays readable.
 
-## Asserted is not proved
+A better claim replaces an older one:
 
-The dossier reports two different counts and they are not interchangeable.
+```bash
+ledger supersede --claim c_9f8e7d --replaces c_1a2b3c --reason "read from the full file"
+```
 
-`counts` is what agents asserted: how many claims bear on this hypothesis each
-way, whatever became of them.
+A claim is wrong, and nothing takes its place:
 
-`evidence` is what stands up: claims nobody retracted, each holding at least one
-fresh passing run. `computed_state` reads this one. A retracted claim, an unrun
-claim, and a claim whose only run failed all assert support and none of them are
-support.
+```bash
+ledger retract c_9f8e7d --because withdrawn --reason "that sheet is for another model"
+```
 
-When the two disagree, the gap is the work left to do.
+`--because failing_run --run 12` points at the run that failed.
 
-## What the store will refuse
+**A second way to prove a claim** goes on that claim. It makes the claim stronger:
 
-A missing falsifier, no proof, no canonical name, an unknown form or proof kind,
-a write with no fresh search, a deferral with no wake condition, an attested
-verdict on an executable proof, a retraction that points at nothing, a triage
-with no reason, and a triage of a question already settled.
+```bash
+ledger proof --claim c_1a2b3c --kind execution \
+  --body '{"command": ["test", "-s", "data/readings.json"], "expect": {"exit_code": 0}}'
+```
 
-Refusals print JSON and exit non-zero. Read the reason and fix the claim.
-Nothing here is a formality.
+Then test it with `run`, or for the other kinds with
+`attest p_9f8e7d --verdict pass --note "why"`.
+
+**Two claims that say one thing** split their proofs. Add your proof to the older
+claim. Then let the older claim replace yours with `supersede`.
+
+## Order, settle and wait
+
+Judge each open question twice before you test any of them, and say why:
+
+```bash
+ledger triage h_4d5e6f --cost cheap --consequence decisive \
+  --reason "one file settles whether the limit holds"
+```
+
+`--cost` is what the evidence takes: `cheap`, `moderate`, `expensive`.
+`--consequence` is what a refutation does: `decisive` ends a line of work,
+`narrowing` shrinks it, `minor` adjusts it. Decisive comes first, then cheap. Judge
+again when you learn more.
+
+Waiting for something? Say for what, and how a computer can test it cheaply:
+
+```bash
+ledger status h_4d5e6f --set deferred --reason "waiting for the March data" \
+  --wake-when "the March data is there" --wake-check "test -f data/march.csv"
+```
+
+The check is one program without a shell. If you wait for a person, test for the file
+that will hold the answer. `ledger wake` shows the checks and runs none. To run one,
+use `wake --run --approve-local APPROVAL`.
+
+Settle a question with `--set supported` or `--set refuted`, once `evidence` says so.
+Use `--set withdrawn` when the question no longer matters.
+
+## Keep files that may disappear
+
+Read a file where it is, and name it in the command. Store a copy only when the file
+may change or disappear, such as the output of a long benchmark:
+
+```bash
+ledger artifact data/readings.json
+```
+
+Then write cheap proofs that read the data. Do not make the four-hour run the proof.
+
+## Say when a claim is unclear
+
+`show` on a question may hand you one claim under `readback_due`. Say if you could act
+on it without asking anyone. This is the only signal about wording, so be honest:
+
+```bash
+ledger readback c_1a2b3c --unusable --note "which readings are these?"
+```
+
+Use `--usable` if you could. `complaints` lists what others could not act on. Reword
+such a claim with `rephrase`, and the complaint closes.
+
+## More
+
+- [Rare commands](references/rare-commands.md): link a claim to a second question,
+  reword it, declare a contradiction, and remove a secret from a stored file.
+- [What each command returns](references/answers.md): for a script that reads the
+  answers.

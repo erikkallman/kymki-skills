@@ -280,7 +280,9 @@ names the proofs that nobody has tested. A verdict that arrives in a second save
 **Success Criteria**: At most 300 lines. Every example in the guide runs in a test. No
 rule from today's guide disappears without a line in the log that says why.
 **Tests**: A test that runs the examples, and `scripts/validate_skills.py`.
-**Status**: Not Started
+**Status**: Complete. The guide has 299 lines instead of 497, and about 1,840 words instead
+of 3,416. Two pages in `references/` hold the rest. `tests/test_guide.py` runs every
+example. See [what the new guide leaves out](#what-the-new-guide-leaves-out).
 
 ## Stage 5: Try it with agents
 **Goal**: Show that agents work at least as well with the new ledger.
@@ -318,6 +320,20 @@ and ask first.
 - **Deleting old commands from the code.** That would break scripts and teach an agent
   nothing.
 
+## What the new guide leaves out
+
+We compared the old guide with the new one, section by section. These rules are gone:
+
+| Left out | Why |
+| --- | --- |
+| Search before each save, and one token for each save | The ledger searches now |
+| The three joined ways to read and the two to save | One way is left for each |
+| What does not make a run stale, and the story of 176 stale runs | An agent can do nothing with it. The decision records keep it |
+| How much time one saved process wins | The joined command makes the choice for the agent |
+| The list of what the ledger refuses | Each refusal says its own reason |
+| How to undo a `merge` | Decision 3 |
+| That ranking and complaints are not needed for one finding | Saving now stands in a section of its own |
+
 ## Order
 
 All three decisions are made, so nothing holds up a stage. Stage 1 stands alone. Stages 2 and 3 do not depend on each other,
@@ -343,3 +359,8 @@ Stage 5 comes last.
 - **2026-12-27, decided**: The user chose the search inside the save. All decisions are
   made. The user has not yet said when to start.
 - **2026-12-27, start**: The user said to build the plan here, without a separate copy.
+- **2026-12-27, build**: Stages 1 to 4 are built. Three things differ from the plan. The
+  search table keeps the ten closest claims, not all, because a full list would add much
+  more text than the claim itself. An agent that finds a duplicate lets the older claim
+  replace its own with `supersede`, not `retract`, so a reader learns where to look. And
+  the overview saves little space (see stage 2).

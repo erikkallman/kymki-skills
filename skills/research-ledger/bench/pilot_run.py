@@ -73,6 +73,7 @@ def prepare(work, fixture, arm, stage, previous):
         toolkit.mkdir()
         shutil.copytree(ROOT / "ledger", toolkit / "ledger", ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copyfile(ROOT / "SKILL.md", toolkit / "SKILL.md")
+        shutil.copytree(ROOT / "references", toolkit / "references")
     shutil.copyfile(HERE / "pilot_probe.py", work / "probe.py")
     source_dir = work / "sources"
     source_dir.mkdir()

@@ -34,7 +34,7 @@ because the Agent stops there anyway.
 ## Consequences
 
 - An Agent learns of a duplicate after its own save. It adds its Proof to the
-  older Claim and withdraws the new one. Only the later Agent is told.
+  older Claim and lets that one replace the new one. Only the later Agent is told.
 - One finding in very different words, under other names, can still end up as
   two Claims (ADR 0015).
 - A save sent again by the same Agent in the same Session writes nothing new and

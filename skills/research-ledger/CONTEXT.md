@@ -136,9 +136,14 @@ together with a cheap way to test it. A deferral without one is abandonment with
 better manners, so the store refuses it.
 _Avoid_: trigger, reminder, follow-up
 
+**Overview**:
+What an Agent reads first: every Hypothesis once, under what it needs next. It
+runs no command.
+_Avoid_: list, index, dashboard
+
 **Dossier**:
-What an Agent reads on entering. It is capped section by section, so the cost of
-entering stays flat however large the store grows.
+What `show` returns for one Hypothesis. It is capped section by section, so the
+cost of reading it stays flat however large the store grows.
 _Avoid_: summary, report, dashboard, frontier
 
 **Grade**:

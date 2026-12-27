@@ -49,6 +49,8 @@ class Labels(unittest.TestCase):
     def test_label_names_the_work_a_command_does(self):
         cases = {
             "cat toolkit/SKILL.md": "skill",
+            "cat toolkit/references/answers.md": "skill",
+            f"{LEDGER} overview": "ledger_read",
             f"{LEDGER} observe --help": "help",
             "sed -n 1,90p toolkit/ledger/cli.py": "ledger_source",
             f"{LEDGER} list": "ledger_read",

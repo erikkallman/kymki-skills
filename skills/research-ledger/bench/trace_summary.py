@@ -14,7 +14,7 @@ from pilot_codex import TIMES
 from pilot_run import STAGES
 
 
-READS = ("list", "dossier", "show", "queue", "wake", "search", "leases", "grade")
+READS = ("overview", "list", "dossier", "show", "queue", "wake", "search", "leases", "grade")
 WRITES = ("init", "hypothesis", "status", "triage", "record", "observe", "proof", "run", "attest",
           "bears", "rephrase", "contradict", "supersede", "merge", "readback", "retract",
           "artifact", "purge")
@@ -25,7 +25,7 @@ LEDGER_CALL = re.compile(
     r"(?:\bledger|\$\{?\w+(?:\[@\])?\}?\"?)(?:\s+--?[\w-]+(?:[ =]\S+)?)*?\s+[\"']*(" + CALL + r")\b"
     r"|(?:(?<![.\w])\w+\(|\*\w+,)\s*[\"'](" + CALL + r")[\"']"
 )
-LEDGER_LOOKUP = re.compile(r"\b(list|dossier|show|queue|wake|leases|grade)\b[\s\"',]*([\w:]*)")
+LEDGER_LOOKUP = re.compile(r"\b(overview|list|dossier|show|queue|wake|leases|grade)\b[\s\"',]*([\w:]*)")
 DATABASE = re.compile(r"handoff/[\w.-]+\.db\b")
 SAVED_FILE = re.compile(r"\b(?:toolkit|handoff)/[\w./*-]+")
 WRITES_HANDOFF = re.compile(
@@ -65,7 +65,7 @@ def label(item):
         return "ledger_read"
     if "toolkit/ledger" in text:
         return "ledger_source"
-    if "toolkit/SKILL.md" in text:
+    if "toolkit/SKILL.md" in text or "toolkit/references" in text:
         return "skill"
     files = DATABASE.sub("", text)
     if WRITES_HANDOFF.search(files):
