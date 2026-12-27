@@ -70,16 +70,56 @@ in Ledger A name a program that exists.
 **The long tasks cannot test the attesting step.** Their ledgers hold hundreds of
 command proofs and 1 citation. So stage 5 needs small tests of its own.
 
+**Search does two jobs.** It finds what the ledger already knows, and it gives the
+token that a save needs. In the two real ledgers, 400 of 472 searches gave the token for
+a new claim. The other 72 did not. Those we read look like real questions to the ledger.
+In 8 cases the agent went on to work on a claim that the search had found.
+
+**Search returns replaced claims without saying so.** A search in a copy of Ledger B
+returned a claim that another one replaces, and nothing marked it. A reader can take it
+for a finding that still stands.
+
+**A merge would have changed nothing in real research.** Of 591 names in the two
+ledgers, one pair differs only in capitals and signs. Each name has 4 claims. We merged
+the pair on a copy. A search for either name still found only its own 4, and the ledger
+found the same 4 possible contradictions as before. We did not look for names that mean
+the same in different words.
+
 ## Decisions for the user
 
-| | Question | The assistant's choice | Needed before |
+| | Question | Answer | Needed before |
 | --- | --- | --- | --- |
-| 1 | Must an agent search before each save? | No. Make it optional | Stage 3 |
-| 2 | Do we show complaints about unclear claims, or stop asking? | Show them | Stage 2 |
-| 3 | Do we drop `merge`? | Take it out of the guide only. Removing the code gains nothing for an agent | Stage 4 |
+| 1 | Must an agent search before each save? | **Open.** The assistant would make it optional | Stage 3 |
+| 2 | Do we show complaints about unclear claims, or stop asking? | **Show them.** The user decided on 2026-12-27 | Stage 2 |
+| 3 | Do we drop `merge`? | **Open.** The assistant would only take it out of the guide | Stage 4 |
 
-**The risk in decision 1**: one fact may end up as two claims in very different words.
+### Decision 1: what a search before a save is for
+
+It should stop one finding from being saved twice. The ledger already joins two saves
+with the same words and the same names. It does not when the words or the names differ,
+because both are part of a claim's ID
+([ADR 0015](docs/adr/0015-put-canonical-names-in-the-claim-id.md)). Two copies split the
+proofs, so each one looks weaker than the finding is. If one copy is withdrawn, the
+other still stands.
+
+A search only helps when somebody reads the answer. Most agents sent the search and the
+save together. So today the rule costs a step and gives little protection.
+
+**The risk if it is optional**: one fact may end up as two claims in very different words.
 We found no duplicates in the real ledgers, but our check would not see that kind.
+
+**Search itself stays.** It is the only way to find a claim by its words. The guide will
+say when it pays: before you start to test something, because the answer may exist.
+
+### Decision 3: what `merge` is for
+
+Each claim carries the names of what it is about. One agent may write "T1" and another
+"relaxation time". `merge` records that both names mean one thing. It does not join
+claims.
+
+The record has one effect: the ledger then compares numbers under both names when it
+looks for contradictions. `search` ignores it. To be useful in search, it would need new
+code, and nobody has needed it in eight ledgers.
 
 ## Stage 1: Fix the faults
 **Goal**: The ledger refuses bad input clearly, and its counts are right.
@@ -95,6 +135,7 @@ We found no duplicates in the real ledgers, but our check would not see that kin
 - `wake` marks a stored check that cannot start. It does not change it.
 - `list` counts only claims that still stand. It gives the withdrawn ones their own
   number.
+- `search` says for each claim whether it stands, was replaced or was withdrawn.
 
 **Success Criteria**: Each fault has a test that fails on today's code. On a copy of
 Ledger B, the new rule rejects the 8 checks above and accepts the other 4. On a copy
@@ -113,7 +154,7 @@ of Ledger A it accepts all 8.
 - **`show` on a question** returns all that `dossier` returns, with the same caps. It
   adds why the question was settled or deferred.
 - **`show` on a claim** adds the proofs that nobody has run or attested.
-- **Complaints get seen** (decision 2). `show` gives the open complaints about a claim
+- **Complaints get seen** (decision 2, decided). `show` gives the open complaints about a claim
   or a question. A complaint closes when somebody rewords the claim after it.
 - `list`, `queue`, `leases`, `dossier` and `grade` still work, outside the guide.
   `wake` stays in the guide for running a check, and `status` for setting a state.
@@ -147,7 +188,9 @@ the overview runs nothing.
   stored proof later.
 - New decision record 0020: search is a way to find claims, not a condition for
   writing. It changes a consequence of
-  [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md).
+  [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md) and of
+  [ADR 0015](docs/adr/0015-put-canonical-names-in-the-claim-id.md), which counts on the
+  search to catch one claim saved under different names.
 
 **Success Criteria**: Everything that `observe`, and `record` followed by `attest`,
 stores today can be stored with one `record`. Two saves without a token leave the same
@@ -162,6 +205,7 @@ and two authors.
 - `SKILL.md` keeps daily work: start, read, save, correct, order questions, wait, and
   store files. Saving is explained once.
 - It gets an example for a verdict and one for `retract`.
+- It says when a search pays: before you start to test something.
 - One rule for files: store data that may change or disappear, and read the rest in
   place.
 - `references/` gets one page for rare commands (`purge`, `bears`, `contradict`,
@@ -212,7 +256,7 @@ and ask first.
 
 ## Order
 
-Stage 1 stands alone and needs no decision. Stages 2 and 3 do not depend on each other,
+Stage 1 stands alone and needs no decision. Decision 2 is made, so stage 2 can follow it. Stages 2 and 3 do not depend on each other,
 but both change `cli.py`, so we do them one after the other. Stage 4 needs both.
 Stage 5 comes last.
 
@@ -222,3 +266,7 @@ Stage 5 comes last.
   the shell signs in wake checks. The first count of broken wake checks was wrong,
   because it looked for programs from the wrong folder. The table holds the corrected
   count.
+- **2026-12-27, later**: The user decided to show complaints, and asked what the search
+  before a save and `merge` are for. We looked at both in the real ledgers and wrote the
+  answers under the decisions. This also found that `search` does not mark replaced
+  claims, which is now in stage 1.
