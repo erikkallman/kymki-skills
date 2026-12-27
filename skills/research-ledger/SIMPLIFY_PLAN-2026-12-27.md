@@ -18,8 +18,8 @@ job. The findings stay as traceable as today. "Simpler" has the meaning that the
 | Commands to save a finding and run its proof | 2 | 1 |
 | Lines in the guide | 497 | At most 300 |
 
-The two rows about saving assume that an agent no longer runs a search before each
-save. That is [decision 1](#decisions-for-the-user).
+In the two rows about saving, the agent no longer runs a search before each save. The
+ledger does it. That is [decision 1](#decisions-for-the-user).
 
 ## Rules for the whole plan
 
@@ -89,7 +89,7 @@ the same in different words.
 
 | | Question | Answer | Needed before |
 | --- | --- | --- | --- |
-| 1 | Must an agent search before each save? | **Open.** The assistant would let the ledger search at every save | Stage 3 |
+| 1 | Must an agent search before each save? | **No. The ledger searches at every save**, in one locked step with it. The user decided on 2026-12-27 | Stage 3 |
 | 2 | Do we show complaints about unclear claims, or stop asking? | **Show them.** The user decided on 2026-12-27 | Stage 2 |
 | 3 | Do we drop `merge`? | **Take it out of the guide for now.** The user decided on 2026-12-27, and may look at it again later | Stage 4 |
 
@@ -117,7 +117,7 @@ it depends on the agent.
 | Off | Yes | Nothing about similar claims |
 | **Mandatory, by the ledger** | Yes | Which similar claims the ledger knew at each save |
 
-**The assistant now proposes the last one.** Each save searches with the claim's own
+**We chose the last one.** Each save searches with the claim's own
 words and names. It stores what it found and returns the three closest claims, with
 their state, next to the new claim's ID. The agent has no extra step and cannot skip it.
 The save never stops, because similar words are rarely a duplicate. The record says that
@@ -143,7 +143,7 @@ times. We counted the pairs where neither agent was shown the other's claim:
 | | Pairs of claims | Missed by both agents |
 | --- | --- | --- |
 | Today: the agent searches, then saves | 700 | 700 |
-| Proposed: the ledger does both in one step | 700 | 0 |
+| Chosen: the ledger does both in one step | 700 | 0 |
 
 This is the worst case, with all agents at once. The second row comes from a trial
 script, not from finished code. The trial counted every similar claim that the search
@@ -232,7 +232,7 @@ the overview runs nothing.
 - **An agent can never give the verdict of a command.** `record` refuses `verdict` on a
   command proof ([ADR 0007](docs/adr/0007-let-the-store-run-executable-proofs.md)).
 - A batch may carry verdicts. It still runs no commands.
-- **The ledger searches at every save** (decision 1, open). The search comes first, and
+- **The ledger searches at every save** (decision 1, decided). The search comes first, and
   shares one write transaction with the claim. The search table keeps all that it found,
   so the database format stays the same. The answer holds the three closest claims under `similar`. A token
   from an earlier search is still accepted, so old scripts work.
@@ -314,7 +314,7 @@ and ask first.
 
 ## Order
 
-Stage 1 stands alone and needs no decision. Decision 2 is made, so stage 2 can follow it. Stages 2 and 3 do not depend on each other,
+All three decisions are made, so nothing holds up a stage. Stage 1 stands alone. Stages 2 and 3 do not depend on each other,
 but both change `cli.py`, so we do them one after the other. Stage 4 needs both.
 Stage 5 comes last.
 
@@ -334,3 +334,5 @@ Stage 5 comes last.
 - **2026-12-27, races**: The user decided to take `merge` out for now, and asked whether a
   search after the save could lead to races. The search comes before the save, in the same
   locked step. A trial with eight agents missed 0 of 700 pairs. Today's way missed all.
+- **2026-12-27, decided**: The user chose the search inside the save. All decisions are
+  made. The user has not yet said when to start.
