@@ -57,7 +57,8 @@ def needs_writer(args):
         return args.set is not None
     if args.command in {"run", "observe"}:
         return bool(args.approve_local or args.approve_isolated or args.trusted_local)
-    return args.command not in {"init", "dossier", "list", "wake", "show", "leases", "grade", "queue"}
+    return args.command not in {"init", "dossier", "list", "wake", "show", "leases", "grade", "queue",
+                                "overview"}
 
 
 def who(args):
@@ -286,6 +287,14 @@ def command_list(led, args):
     return led.hypothesis_list(cap=args.cap, offset=args.offset)
 
 
+def command_overview(led, args):
+    if args.limit < 1 or args.cap < 1:
+        raise LedgerError("a page holds at least one hypothesis")
+    if args.offset < 0:
+        raise LedgerError("an offset counts forward from the first settled hypothesis")
+    return led.overview(limit=args.limit, cap=args.cap, offset=args.offset)
+
+
 def command_readback(led, args):
     seq = led.readback(args.claim, not args.unusable, note=args.note, **who(args))
     return {"readback": seq}
@@ -394,6 +403,9 @@ def command_show(led, args):
             "proofs": plain(led.proofs_of(given)),
             "relevances": plain(led.relevances_of(given)),
             "assertions": plain(led.claim_assertions(given)),
+            "unrun_proofs": led.unrun_proofs(given),
+            "unattested_proofs": led.unattested_proofs(given),
+            "complaints": led.complaints([given]),
             "dependents": led.dependents(claim=given),
         }
     if given.startswith("p_"):
@@ -408,15 +420,13 @@ def command_show(led, args):
             "runs": plain(led.runs(given)),
         }
     if given.startswith("h_"):
-        row = led.hypothesis_row(given)
-        if row is None:
+        if led.hypothesis_row(given) is None:
             raise LedgerError("no hypothesis %s in this ledger" % given)
-        return {
-            "kind": "hypothesis",
-            "hypothesis": given,
-            "subject": plain(row),
-            "state": led.status(given)["status"],
-        }
+        status = led.status(given)
+        answer = led.dossier(given, cap=args.cap, agent=args.agent)
+        if answer["readback_due"] is None:
+            del answer["readback_due"]
+        return dict(answer, kind="hypothesis", state=status["status"], status=plain(status))
     if given.startswith("sha256:"):
         row = led.artifact(given)
         if row is None:
@@ -570,6 +580,14 @@ def build_parser() -> argparse.ArgumentParser:
     dossier.add_argument("--cap", type=int, default=5)
     dossier.set_defaults(run=command_dossier)
 
+    overview = sub.add_parser("overview")
+    overview.add_argument("--limit", type=int, default=20,
+                          help="how many open, unjudged and waiting questions to show")
+    overview.add_argument("--cap", type=int, default=50, help="how many settled questions to show")
+    overview.add_argument("--offset", type=int, default=0,
+                          help="skip this many settled questions, to see past the first page")
+    overview.set_defaults(run=command_overview)
+
     listing = sub.add_parser("list")
     listing.add_argument("--cap", type=int, default=50)
     listing.add_argument("--offset", type=int, default=0,
@@ -651,6 +669,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     show = sub.add_parser("show")
     show.add_argument("id")
+    show.add_argument("--cap", type=int, default=5, help="the length of each list on a question")
     show.set_defaults(run=command_show)
 
     sub.add_parser("leases").set_defaults(run=command_leases)

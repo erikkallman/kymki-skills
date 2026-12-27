@@ -46,13 +46,15 @@ def kind_of(value) -> str:
 
 
 class ShapeCase(unittest.TestCase):
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.db = Path(self.dir.name) / "ledger.db"
-        self.ledger("init")
-
-    def tearDown(self):
-        self.dir.cleanup()
+    @classmethod
+    def setUpClass(cls):
+        # One walk serves every test. They only read what it collected.
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.dir.cleanup)
+        cls.db = Path(cls.dir.name) / "ledger.db"
+        walker = cls("walk")
+        walker.ledger("init")
+        cls.seen = walker.walk()
 
     def ledger(self, *args, expect: int = 0):
         finished = subprocess.run(
@@ -90,6 +92,7 @@ class ShapeCase(unittest.TestCase):
             "--reason", "one search settles it",
         )))
         seen.append(("queue", self.ledger("queue")))
+        seen.append(("overview", self.ledger("overview")))
 
         body = "the residual falls below 1e-8 by iteration 200"
         search = self.ledger("search", body)
@@ -195,7 +198,7 @@ class ShapeCase(unittest.TestCase):
     def test_no_key_carries_two_kinds_of_value(self):
         kinds = defaultdict(set)
         where = defaultdict(set)
-        for command, output in self.walk():
+        for command, output in self.seen:
             self.assertIsInstance(
                 output, dict, "%s returned a bare value, not an object" % command
             )
@@ -215,7 +218,7 @@ class ShapeCase(unittest.TestCase):
     # -- the two that actually broke --------------------------------------
 
     def test_hypothesis_is_always_an_id(self):
-        for command, output in self.walk():
+        for command, output in self.seen:
             if "hypothesis" in output:
                 self.assertIsInstance(
                     output["hypothesis"], str,
@@ -223,7 +226,7 @@ class ShapeCase(unittest.TestCase):
                 )
 
     def test_status_is_always_a_row(self):
-        for command, output in self.walk():
+        for command, output in self.seen:
             if "status" in output:
                 self.assertIsInstance(
                     output["status"], dict,
@@ -233,7 +236,7 @@ class ShapeCase(unittest.TestCase):
 
     def test_a_state_is_always_a_bare_word(self):
         # `state` is the word for a lifecycle position, so it never holds a row.
-        for command, output in self.walk():
+        for command, output in self.seen:
             for key, value in output.items():
                 if key.endswith("_state") or key == "state":
                     self.assertIsInstance(
@@ -242,7 +245,7 @@ class ShapeCase(unittest.TestCase):
                     )
 
     def test_nothing_is_returned_bare(self):
-        for command, output in self.walk():
+        for command, output in self.seen:
             self.assertIsInstance(
                 output, dict,
                 "%s returned a bare value; a caller would have to know which "

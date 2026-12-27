@@ -815,6 +815,16 @@ class Ledger(Projections):
         ordering cannot place a question nobody has judged, and pretending
         otherwise buries it.
         """
+        ranked, unjudged = self._unsettled()
+        return {
+            "next": ranked[:limit],
+            "unjudged": unjudged[:limit],
+            "ranked_total": len(ranked),
+            "unjudged_total": len(unjudged),
+        }
+
+    def _unsettled(self):
+        """The open and deferred Hypotheses: those in order, and those unjudged."""
         rows = self._conn.execute(
             "SELECT h.id AS id, h.statement AS statement, s.status AS status "
             "FROM hypotheses h "
@@ -852,12 +862,7 @@ class Ledger(Projections):
             )
         )
         unjudged.sort(key=lambda e: e["hypothesis"])
-        return {
-            "next": ranked[:limit],
-            "unjudged": unjudged[:limit],
-            "ranked_total": len(ranked),
-            "unjudged_total": len(unjudged),
-        }
+        return ranked, unjudged
 
     def status(self, hypothesis: str):
         return self._conn.execute(

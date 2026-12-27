@@ -232,12 +232,12 @@ class Readbacks(GradeCase):
         claim = self.claim()
         self.led.readback(claim, False, agent="agent-2", session="s2",
                           note="which case is C?")
-        self.assertEqual(self.led.unusable_claims()[0]["claim"], claim)
+        self.assertEqual(self.led.complaints([claim])[0]["claim"], claim)
 
     def test_a_claim_nobody_stumbled_on_is_not_listed(self):
         claim = self.claim()
         self.led.readback(claim, True, agent="agent-2", session="s2")
-        self.assertEqual(self.led.unusable_claims(), [])
+        self.assertEqual(self.led.complaints([claim]), [])
 
     def test_a_failed_readback_needs_a_note(self):
         claim = self.claim()

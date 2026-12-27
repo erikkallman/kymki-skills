@@ -218,7 +218,10 @@ that the four commands name, and is smaller than their sum. No key of `dossier`,
 `grade` or `status` is missing from `show`. Three complaints appear in Ledger A.
 **Tests**: `test_entry.py`, `test_dossier.py`, `test_shapes.py`. One test proves that
 the overview runs nothing.
-**Status**: Not Started
+**Status**: Complete. On copies of both real ledgers, the overview names every question
+once, and the three complaints appear. With the claim counts it is larger than in the
+trial: 17.9 KB against 18.4 KB for the four commands in Ledger B, and 38.7 against 50.7
+in Ledger A. So the gain is one call instead of four, more than size.
 
 ## Stage 3: Join the saving commands
 **Goal**: One command saves a finding together with its test or its verdict.

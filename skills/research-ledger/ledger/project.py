@@ -256,16 +256,36 @@ class Projections:
             for name in found
         ]
 
-    def unusable_claims(self):
-        """Claims an Agent met and could not act on. The wording signal."""
+    def unattested_proofs(self, claim: str) -> list:
+        """Proofs no machine can run, on which no Agent has given a verdict."""
         return [
-            {"claim": row["claim_id"], "reports": row["reports"],
-             "body": self.reads_as(row["claim_id"])}
+            row["id"]
             for row in self._conn.execute(
-                "SELECT claim_id, COUNT(*) AS reports FROM readbacks "
-                "WHERE usable = 0 GROUP BY claim_id ORDER BY reports DESC, claim_id"
+                "SELECT id FROM proofs WHERE claim_id = ? AND kind <> 'execution' "
+                "AND id NOT IN (SELECT proof_id FROM runs) ORDER BY id",
+                (claim,),
             )
         ]
+
+    def complaints(self, claims, cap: int = None) -> list:
+        """What a later reader could not act on. The wording signal (ADR 0011).
+
+        A complaint closes when somebody rewords the Claim after it. A Claim
+        that no longer stands needs no better wording.
+        """
+        found = []
+        for claim in claims:
+            if self.claim_state(claim) != "current":
+                continue
+            for row in self._conn.execute(
+                "SELECT * FROM readbacks r WHERE claim_id = ? AND usable = 0 AND NOT EXISTS "
+                "(SELECT 1 FROM phrasings p WHERE p.claim_id = r.claim_id "
+                "AND p.parent_seq <> 0 AND p.written_at >= r.read_at) ORDER BY seq",
+                (claim,),
+            ):
+                found.append({"claim": claim, "body": self.reads_as(claim), "note": row["note"],
+                              "read_by": row["read_by"], "read_at": row["read_at"]})
+        return found[:cap]
 
     # -- names -------------------------------------------------------------
 
@@ -487,6 +507,7 @@ class Projections:
                     claims, cap=cap
                 ),
             },
+            "complaints": self.complaints(claims, cap=cap),
             "readback_due": self.readback_due(hypothesis, agent) if agent else None,
         }
 
@@ -503,6 +524,72 @@ class Projections:
         return self.summary_of(row["id"]) if row else None
 
     # -- across the store --------------------------------------------------
+
+    def _standing_counts(self) -> dict:
+        """How many Claims bear on each Hypothesis, by what they say and whether they stand."""
+        found = defaultdict(lambda: {"supports": 0, "refutes": 0, "neutral": 0, "inactive": 0})
+        for row in self._conn.execute(
+            "SELECT hypothesis_id, claim_id IN (SELECT claim_id FROM retractions UNION "
+            "SELECT old_claim_id FROM supersessions) AS gone, direction, "
+            "COUNT(DISTINCT claim_id) AS n FROM relevances GROUP BY hypothesis_id, gone, direction"
+        ):
+            # Retracted or replaced, so it says nothing either way any more.
+            found[row["hypothesis_id"]]["inactive" if row["gone"] else row["direction"]] += row["n"]
+        return found
+
+    def overview(self, limit: int = 20, cap: int = 50, offset: int = 0) -> dict:
+        """Everything a returning Agent needs to choose what to do.
+
+        Each Hypothesis sits under what it needs: an order, a judgement, an
+        event, or nothing more. The judged keep their reasons, and the unjudged
+        stay apart, for the reason in `queue`. Nothing here runs a command.
+        """
+        counts = self._standing_counts()
+
+        def with_counts(entry):
+            return dict(entry, **counts[entry["hypothesis"]])
+
+        waiting_for = {
+            row["hypothesis_id"]: row
+            for row in self._conn.execute(
+                "SELECT s.* FROM hypothesis_status s WHERE s.status = 'deferred' "
+                "AND s.seq = (SELECT MAX(seq) FROM hypothesis_status "
+                "WHERE hypothesis_id = s.hypothesis_id)"
+            )
+        }
+        ranked, unjudged = self._unsettled()
+        parts = {"next": [], "unjudged": [], "waiting": []}
+        for part, entries in (("next", ranked), ("unjudged", unjudged)):
+            for entry in entries:
+                entry = with_counts(entry)
+                # The list it sits in says this already.
+                del entry["status"]
+                row = waiting_for.get(entry["hypothesis"])
+                if row is None:
+                    parts[part].append(entry)
+                else:
+                    parts["waiting"].append(dict(
+                        entry, wake_when=row["wake_when"], deferred_because=row["reason"]))
+
+        settled = [
+            with_counts({"hypothesis": row["id"], "statement": row["statement"],
+                         "state": row["status"]})
+            for row in self._conn.execute(
+                "SELECT h.id, h.statement, s.status FROM hypotheses h "
+                "JOIN hypothesis_status s ON s.seq = ("
+                "  SELECT MAX(seq) FROM hypothesis_status WHERE hypothesis_id = h.id) "
+                "WHERE s.status NOT IN ('open', 'deferred') ORDER BY s.seq DESC"
+            )
+        ]
+        answer = {part: entries[:limit] for part, entries in parts.items()}
+        answer["settled"] = settled[offset:offset + cap]
+        answer["totals"] = dict({part: len(entries) for part, entries in parts.items()},
+                                settled=len(settled))
+        answer["offset"] = offset
+        for name, leases in (("live", self.live_leases()), ("abandoned", self.abandoned_leases())):
+            if leases:
+                answer[name] = leases[:limit]
+        return answer
 
     def hypothesis_list(self, cap: int = 50, offset: int = 0) -> dict:
         """Every hypothesis, with its state and how much bears on it.
@@ -527,28 +614,12 @@ class Projections:
             (cap, offset),
         ).fetchall()
 
-        out = []
-        for row in rows:
-            counts = self._conn.execute(
-                "SELECT direction, claim_id IN (SELECT claim_id FROM retractions UNION "
-                "SELECT old_claim_id FROM supersessions) AS gone, "
-                "COUNT(DISTINCT claim_id) AS n FROM relevances "
-                "WHERE hypothesis_id = ? GROUP BY direction, gone",
-                (row["id"],),
-            ).fetchall()
-            bearing = {c["direction"]: c["n"] for c in counts if not c["gone"]}
-            out.append(
-                {
-                    "hypothesis": row["id"],
-                    "statement": row["statement"],
-                    "state": row["state"],
-                    "supports": bearing.get("supports", 0),
-                    "refutes": bearing.get("refutes", 0),
-                    "neutral": bearing.get("neutral", 0),
-                    # Retracted or replaced, so none of the three above.
-                    "inactive": sum(c["n"] for c in counts if c["gone"]),
-                }
-            )
+        counts = self._standing_counts()
+        out = [
+            dict({"hypothesis": row["id"], "statement": row["statement"], "state": row["state"]},
+                 **counts[row["id"]])
+            for row in rows
+        ]
         # The size of the store, not the size of this page. Returning the page
         # length told an Agent it had seen everything when it had seen fifty.
         return {
