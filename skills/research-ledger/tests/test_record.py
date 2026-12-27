@@ -1,4 +1,4 @@
-"""Stage 2: recording a Claim, and the search that has to come first."""
+"""Stage 2: recording a Claim, and the search token that `record` still takes."""
 
 from __future__ import annotations
 
@@ -325,7 +325,8 @@ class SearchReadsWhatAPersonWould(RecordCase):
 
 
 class SearchBeforeWrite(RecordCase):
-    def test_a_write_without_a_token_is_refused(self):
+    def test_a_write_with_an_empty_token_is_refused(self):
+        # An empty token is a script whose search failed. No token is fine.
         with self.assertRaises(StaleToken):
             self.record(token="")
 

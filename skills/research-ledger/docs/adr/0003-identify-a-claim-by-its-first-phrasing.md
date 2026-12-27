@@ -14,3 +14,5 @@ after a dropped connection costs nothing.
 - A meaning change dressed as a rephrasing is not detectable by any script. The
   only defence is that every Phrasing stays readable, with its author and
   reason, so an auditor can see what happened.
+
+ADR 0020 changes how the search works: the store searches inside each save.

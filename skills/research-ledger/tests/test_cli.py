@@ -250,7 +250,7 @@ class BatchThroughTheCli(CliCase):
 
 
 class Refusals(CliCase):
-    def test_writing_without_a_search_is_refused(self):
+    def test_an_invented_token_is_refused(self):
         hypothesis = self.hypothesis()
         answer = self.ledger(
             "record",
@@ -265,7 +265,7 @@ class Refusals(CliCase):
             "--token", "t_invented",
             expect=3,
         )
-        self.assertIn("search before you write", answer["error"])
+        self.assertIn("leave the token out", answer["error"])
 
     def test_a_claim_without_a_falsifier_is_refused(self):
         hypothesis = self.hypothesis()

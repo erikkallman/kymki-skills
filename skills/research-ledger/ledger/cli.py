@@ -101,7 +101,7 @@ def command_search(led, args):
 #: What `record --from` reads. Same fields as the flags, one place to look.
 RECORD_FIELDS = (
     "form", "body", "falsifier", "names", "hypothesis", "direction",
-    "proof_kind", "proof_body", "restatement", "horizon_days", "token",
+    "proof_kind", "proof_body", "restatement", "horizon_days", "token", "verdict", "note",
 )
 
 
@@ -121,7 +121,7 @@ def _one_claim(given, source) -> dict:
         )
     missing = [
         name for name in ("form", "body", "falsifier", "names", "hypothesis",
-                          "direction", "proof_kind", "proof_body", "token")
+                          "direction", "proof_kind", "proof_body")
         if not given.get(name)
     ]
     if missing:
@@ -179,28 +179,61 @@ def _as_claim(fields) -> dict:
         "relevance": {"hypothesis": fields["hypothesis"], "direction": fields["direction"]},
         "token": fields["token"],
         "restatement": fields.get("restatement"),
+        "verdict": fields.get("verdict"),
+        "note": fields.get("note"),
     }
 
 
 def command_record(led, args):
-    """One claim gives back `claim`, a list gives back `claims`.
+    """Save a finding, with its test or its verdict when you have one.
 
-    The shape mirrors what you handed in, so no key ever carries two kinds and
-    a caller that passes one claim reads the same key it always did.
+    One claim gives back `claim`, a list gives back `claims`. The shape mirrors
+    what you handed in, so no key ever carries two kinds and a caller that
+    passes one claim reads the same key it always did.
     """
-    if args.source is not None:
-        given = _load_claim_file(args.source)
-        if isinstance(given, list):
-            batch = [_as_claim(_one_claim(item, args.source)) for item in given]
-            written = led.record_many(batch, **who(args))
-            proofs = [row for claim in written for row in plain(led.proofs_of(claim))]
-            return {"claims": written, "proofs": proofs}
-        fields = _one_claim(given, args.source)
+    running = wants_run(args)
+    if not running and (args.cwd is not None or args.timeout is not None):
+        raise Invalid("--cwd and --timeout apply to a command that runs; add --run")
+    given = _load_claim_file(args.source) if args.source is not None else None
+    if isinstance(given, list):
+        if running:
+            raise Invalid("a list is saved and not run; run each proof after, or save one claim")
+        batch = [_as_claim(_one_claim(item, args.source)) for item in given]
+        saved = led.save_many(batch, **who(args))
+        answer = {"claims": [one["claim"] for one in saved],
+                  "runs": [plain(one["run"]) for one in saved if one["run"] is not None]}
     else:
-        fields = _record_fields(args)
+        fields = _record_fields(args) if given is None else _one_claim(given, args.source)
+        draft = _as_claim(fields)
+        if running:
+            if draft["proof"]["kind"] != "execution":
+                raise Invalid(
+                    "the store runs commands only; give a %s its verdict and note"
+                    % draft["proof"]["kind"])
+            seen, review = save_and_run(led, args, draft)
+            if review is not None:
+                return review
+            saved = [seen]
+        else:
+            saved = led.save_many([draft], **who(args))
+        answer = {"claim": saved[0]["claim"]}
+        if saved[0]["run"] is not None:
+            answer["run"] = plain(saved[0]["run"])
 
-    claim = led.record(**dict(_as_claim(fields), **who(args)))
-    return {"claim": claim, "proofs": plain(led.proofs_of(claim))}
+    claims = [one["claim"] for one in saved]
+    return dict(
+        answer,
+        proofs=[row for claim in claims for row in plain(led.proofs_of(claim))],
+        similar=[row for one in saved for row in one["similar"]],
+        # Nobody has tested these yet. A saved claim proves nothing by itself.
+        unrun_proofs=[name for claim in claims for name in led.unrun_proofs(claim)],
+        unattested_proofs=[name for claim in claims for name in led.unattested_proofs(claim)],
+    )
+
+
+def wants_run(args):
+    return (args.run_proof or args.trusted_local or args.approve_local is not None
+            or wants_isolation(args))
 
 
 def wants_isolation(args):
@@ -219,23 +252,28 @@ def review_result(args, review):
     return None
 
 
-def command_observe(led, args):
-    draft = _as_claim(_record_fields(args))
+def save_and_run(led, args, draft):
+    """Save a claim and run its command. Without an approval, only show it."""
+    prepared = led._prepare(draft)
     if not args.trusted_local:
-        prepared = led._prepare(draft)
         review = review_result(args, led.review_execution(
             prepared["kind"], prepared["proof_body"], cwd=args.cwd, timeout=args.timeout,
             operation="observe", draft=draft, isolated=wants_isolation(args),
         ))
         if review is not None:
-            return review
-    seen = led.observe(
-        cwd=args.cwd,
-        timeout=args.timeout,
-        isolated=wants_isolation(args),
-        **dict(draft, **who(args))
-    )
-    return {"claim": seen["claim"], "proof": seen["proof"], "run": plain(seen["run"])}
+            return None, dict(review, similar=led.similar_to(draft))
+    fields = {key: value for key, value in draft.items() if key not in ("verdict", "note")}
+    return led.observe(cwd=args.cwd, timeout=args.timeout, isolated=wants_isolation(args),
+                       **dict(fields, **who(args))), None
+
+
+def command_observe(led, args):
+    """The older name for `record --run`. Scripts still call it."""
+    seen, review = save_and_run(led, args, _as_claim(_record_fields(args)))
+    if review is not None:
+        return review
+    return {"claim": seen["claim"], "proof": seen["proof"], "run": plain(seen["run"]),
+            "similar": seen["similar"]}
 
 
 def command_proof(led, args):
@@ -528,7 +566,10 @@ def build_parser() -> argparse.ArgumentParser:
                             choices=("execution", "derivation", "citation", "measurement"))
         parser.add_argument("--proof-body", dest="proof_body")
         parser.add_argument("--horizon-days", dest="horizon_days", type=int)
-        parser.add_argument("--token")
+        parser.add_argument("--token", help="a token from `search`; the ledger searches anyway")
+        parser.add_argument("--verdict", choices=("pass", "fail", "error", "inconclusive"),
+                            help="your judgement of a citation, derivation or measurement")
+        parser.add_argument("--note", help="why you judged it so")
 
     def local_execution_flags(parser, isolated=False):
         choices = parser.add_mutually_exclusive_group()
@@ -544,6 +585,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     record = sub.add_parser("record")
     claim_arguments(record)
+    # dest is not `run`: the dispatcher keeps each command's function there.
+    record.add_argument("--run", dest="run_proof", action="store_true",
+                        help="show the command, and with an approval save the claim and run it")
+    record.add_argument("--timeout", type=int)
+    record.add_argument("--cwd", type=Path)
+    local_execution_flags(record, isolated=True)
     record.set_defaults(run=command_record)
 
     observe = sub.add_parser("observe")

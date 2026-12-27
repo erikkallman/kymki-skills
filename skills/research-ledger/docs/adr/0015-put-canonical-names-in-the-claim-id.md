@@ -33,3 +33,5 @@ permanent. Splitting is the cheaper mistake, and this ADR trades toward it
 deliberately.
 
 A Claim written before this change keeps its old id. Nothing rehashes history.
+
+ADR 0020 changes how the search works: the store searches inside each save.

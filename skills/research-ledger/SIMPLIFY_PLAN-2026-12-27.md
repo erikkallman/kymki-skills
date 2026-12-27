@@ -237,14 +237,14 @@ in Ledger A. So the gain is one call instead of four, more than size.
   command proof ([ADR 0007](docs/adr/0007-let-the-store-run-executable-proofs.md)).
 - A batch may carry verdicts. It still runs no commands.
 - **The ledger searches at every save** (decision 1, decided). The search comes first, and
-  shares one write transaction with the claim. The search table keeps all that it found,
+  shares one write transaction with the claim. The search table keeps the ten closest,
   so the database format stays the same. The answer holds the three closest claims under `similar`. A token
   from an earlier search is still accepted, so old scripts work.
 - **Sending a save again stays safe.** Without a token, the ledger skips a save that the
   same agent already made in the same session with the same content.
 - `observe` still works, outside the guide. `run` and `attest` stay, for testing a
   stored proof later.
-- New decision record 0020: the ledger searches at each save, not the agent. It changes
+- New decision record [0020](docs/adr/0020-search-inside-the-save.md): the ledger searches at each save, not the agent. It changes
   a consequence of
   [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md) and of
   [ADR 0015](docs/adr/0015-put-canonical-names-in-the-claim-id.md), which counts on the
@@ -257,7 +257,9 @@ and two authors. Every new claim has a stored search, and the same save on the s
 ledger always shows the same similar claims. When eight agents save at once, the later
 agent of each pair finds the earlier claim.
 **Tests**: `test_record.py`, `test_runs.py`, `test_store.py`, `test_acceptance.py`.
-**Status**: Not Started
+**Status**: Complete. The tests are in `tests/test_save.py`. One test lets eight agents
+save at once, and the later of each pair finds the earlier claim. The answer to a save
+names the proofs that nobody has tested. A verdict that arrives in a second save is kept.
 
 ## Stage 4: Write the shorter guide
 **Goal**: An agent finds what it needs for normal work on one short page.

@@ -12,6 +12,7 @@ import math
 
 FORMS = ("prose", "quantity", "relation")
 PROOF_KINDS = ("execution", "derivation", "citation", "measurement")
+VERDICTS = ("pass", "fail", "error", "inconclusive")
 DIRECTIONS = ("supports", "refutes", "neutral")
 EXPECTATIONS = ("exit_code", "stdout_contains", "value", "at_least", "at_most")
 
@@ -94,6 +95,16 @@ def check_claim(form, body, falsifier, names, restatement=None) -> None:
 def check_timeout(value):
     if value is not None and (type(value) is not int or value < 1):
         raise Invalid("timeout must be a positive number of seconds")
+
+
+def check_verdict(kind, verdict, note) -> None:
+    """An Agent judges what no machine can run, and nothing else (ADR 0007)."""
+    if kind == "execution":
+        raise Invalid("the verdict of a command is not yours to give; it is run by the store")
+    if verdict not in VERDICTS:
+        raise Invalid("verdict %r is not one of %s" % (verdict, ", ".join(VERDICTS)))
+    if not _text(note):
+        raise Invalid("an attested run needs the reason the Agent judged it so")
 
 
 def check_proof(kind, body, horizon_days) -> None:

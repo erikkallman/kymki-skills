@@ -30,9 +30,10 @@ from ledger.environment import fingerprint as environment_fingerprint
 from ledger import isolation
 from ledger.project import Projections, readable
 from ledger.runner import DEFAULT_TIMEOUT, OUTPUT_LIMIT, cannot_start, execute, verdict_for
-from ledger.validate import Invalid, check_claim, check_proof, check_relevance, check_timeout, fold
+from ledger.validate import (
+    Invalid, check_claim, check_proof, check_relevance, check_timeout, check_verdict, fold,
+)
 
-VERDICTS = ("pass", "fail", "error", "inconclusive")
 
 #: Search splits on anything that is not a letter, a digit, a dot or a hyphen,
 #: so `{"unit":"s"}` yields `unit` and `s` rather than one glued token, and
@@ -44,6 +45,10 @@ def search_words(text):
     return {word for word in SEARCH_SPLIT.split(str(text).lower()) if word}
 
 SCHEMA_VERSION = 5
+
+#: How many Claims a search keeps, and how many of those a save shows.
+SEARCH_LIMIT = 10
+SIMILAR_SHOWN = 3
 
 #: Written by the database, never by a caller. See docs/adr/0012.
 STAMP = "strftime('%Y-%m-%dT%H:%M:%fZ','now')"
@@ -873,14 +878,30 @@ class Ledger(Projections):
 
     # -- claims ------------------------------------------------------------
 
-    def search(self, query: str, agent: str, session: str, names=(), limit: int = 10):
-        """Look before you write.
+    def search(self, query: str, agent: str, session: str, names=(), limit: int = SEARCH_LIMIT):
+        """Find what the ledger already says, by words and by names.
 
-        A Claim id is the hash of its first Phrasing (ADR 0003), so an Agent
-        that fails to find the existing Claim writes a near-duplicate and splits
-        one assertion's Proofs across two rows. The token this returns is what
-        `record` demands.
+        A save searches for itself (ADR 0020). This is for an Agent that wants
+        to know before it starts to test something. `record` still takes the
+        token this returns, for callers written when it was required.
         """
+        candidates = self._candidates(query, names, limit=limit)
+        token = "t_%s" % secrets.token_hex(8)
+        with self._write(agent, session) as conn:
+            self._insert_search(conn, token, query, candidates, agent, session)
+        return {"token": token, "candidates": candidates}
+
+    @staticmethod
+    def _insert_search(conn, token, query, candidates, agent, session) -> None:
+        conn.execute(
+            "INSERT INTO searches(token, query, candidates, made_at, made_by, session_id) "
+            "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
+            (token, query, json.dumps(candidates), agent, session),
+        )
+
+    def _candidates(self, query: str, names=(), leave_out: str = None,
+                    limit: int = SEARCH_LIMIT) -> list:
+        """The Claims that share two words or one name with this, closest first."""
         wanted = search_words(query)
         named = set(names)
         claims = self._conn.execute(
@@ -899,6 +920,8 @@ class Ledger(Projections):
             )
         candidates = []
         for row in claims:
+            if row["id"] == leave_out:
+                continue
             # Both, because a quantity is findable by its sentence and by the
             # names inside its JSON, and a searcher knows only one of them.
             shared_words = len(
@@ -916,18 +939,26 @@ class Ledger(Projections):
                     }
                 )
         candidates.sort(key=lambda item: (-item["shared_words"] - item["shared_names"], item["claim"]))
-        candidates = [
-            dict(item, state=self.claim_state(item["claim"])) for item in candidates[:limit]
-        ]
+        return [dict(item, state=self.claim_state(item["claim"])) for item in candidates[:limit]]
 
-        token = "t_%s" % secrets.token_hex(8)
-        with self._write(agent, session) as conn:
-            conn.execute(
-                "INSERT INTO searches(token, query, candidates, made_at, made_by, session_id) "
-                "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
-                (token, query, json.dumps(candidates), agent, session),
-            )
-        return {"token": token, "candidates": candidates}
+    def similar_to(self, claim: dict) -> list:
+        """What a save of this Claim would show, without saving it."""
+        ready = self._prepare(claim)
+        return self._similar(ready["claim"], self._candidates_for(ready))
+
+    def _candidates_for(self, ready: dict) -> list:
+        return self._candidates(
+            readable(ready["form"], ready.get("restatement"), ready["text"]),
+            ready["names"], leave_out=ready["claim"],
+        )
+
+    @staticmethod
+    def _similar(claim: str, candidates) -> list:
+        return [
+            {"claim": item["claim"], "body": item["body"], "state": item["state"],
+             "similar_to": claim}
+            for item in candidates[:SIMILAR_SHOWN]
+        ]
 
     def record(
         self,
@@ -939,8 +970,10 @@ class Ledger(Projections):
         relevance: dict,
         agent: str,
         session: str,
-        token: str,
+        token: str = None,
         restatement: str = None,
+        verdict: str = None,
+        note: str = None,
     ) -> str:
         """Write one Claim with its first Proof and Relevance, or write nothing.
 
@@ -959,6 +992,8 @@ class Ledger(Projections):
                     "relevance": relevance,
                     "token": token,
                     "restatement": restatement,
+                    "verdict": verdict,
+                    "note": note,
                 }
             ],
             agent=agent,
@@ -967,6 +1002,10 @@ class Ledger(Projections):
         return written[0]
 
     def record_many(self, claims, agent: str, session: str):
+        """The ids of the Claims that `save_many` writes."""
+        return [saved["claim"] for saved in self.save_many(claims, agent, session)]
+
+    def save_many(self, claims, agent: str, session: str) -> list:
         """Write several Claims in one transaction, or write none of them.
 
         Same door as `record`, which calls this with a list of one. A batch
@@ -976,12 +1015,61 @@ class Ledger(Projections):
 
         Every Claim is checked before any is written, so a batch that would be
         refused leaves nothing behind.
+
+        The store searches for each Claim inside this transaction, just before
+        it writes. Only one writer holds the lock, so of two Agents saving one
+        finding at once, the later is always shown the earlier (ADR 0020).
         """
         prepared = [self._prepare(claim) for claim in claims]
         with self._write(agent, session) as conn:
-            for ready in prepared:
-                self._insert(conn, ready, agent, session)
-        return [ready["claim"] for ready in prepared]
+            return [self._save(conn, ready, agent, session) for ready in prepared]
+
+    def _save(self, conn, ready: dict, agent: str, session: str) -> dict:
+        self._refuse_a_quiet_overwrite(conn, ready)
+        token = ready.get("token")
+        if token is None:
+            search = self._saved_before(ready, agent, session)
+            fresh = search is None
+            if fresh:
+                search = token = "s_%s" % secrets.token_hex(8)
+        else:
+            fresh = self._consume_search(conn, ready, agent, session)
+            search = "%s_save" % token
+        if fresh:
+            query = readable(ready["form"], ready.get("restatement"), ready["text"])
+            self._insert_search(
+                conn, search, query, self._candidates_for(ready), agent, session)
+            self._insert(conn, dict(ready, token=token), agent, session)
+        run = None
+        if ready.get("verdict") is not None:
+            run = self._insert_verdict(
+                conn, ready["proof_key"], ready["verdict"], ready["note"], None, agent, session,
+                once=True)
+        # Read back what the save stored, so sending it again answers the same.
+        stored = conn.execute(
+            "SELECT candidates FROM searches WHERE token = ?", (search,)).fetchone()
+        return {
+            "claim": ready["claim"], "proof": ready["proof_key"], "run": run,
+            "similar": self._similar(
+                ready["claim"],
+                [row for row in json.loads(stored["candidates"]) if "state" in row]
+                if stored else []),
+        }
+
+    def _saved_before(self, ready: dict, agent: str, session: str):
+        """The search behind an identical save by this Agent in this Session."""
+        row = self._conn.execute(
+            "SELECT search_token FROM claim_assertions WHERE claim_id = ? AND proof_id = ? "
+            "AND hypothesis_id = ? AND direction = ? AND body = ? "
+            "AND recorded_by = ? AND session_id = ? ORDER BY seq LIMIT 1",
+            (ready["claim"], ready["proof_key"], ready["hypothesis"], ready["direction"],
+             ready["text"], agent, session),
+        ).fetchone()
+        if row is None:
+            return None
+        # A save with a token of its own keeps the ledger's search beside it.
+        token = row["search_token"]
+        return token if token.startswith("s_") else "%s_save" % token
 
     @staticmethod
     def _refuse_a_quiet_overwrite(conn, ready: dict) -> None:
@@ -1026,6 +1114,11 @@ class Ledger(Projections):
         check_proof(kind, proof_body, proof.get("horizon_days"))
         check_relevance(relevance.get("direction"))
 
+        if claim.get("verdict") is not None:
+            check_verdict(kind, claim["verdict"], claim.get("note"))
+        elif claim.get("note") is not None:
+            raise Invalid("a note explains a verdict, and this holds no verdict")
+
         identifier = claim_id(form, body, claim["names"])
         return dict(
             claim,
@@ -1040,9 +1133,6 @@ class Ledger(Projections):
         )
 
     def _insert(self, conn, ready: dict, agent: str, session: str) -> None:
-        if not self._consume_search(conn, ready, agent, session):
-            return
-        self._refuse_a_quiet_overwrite(conn, ready)
         if conn.execute(
             "SELECT 1 FROM hypotheses WHERE id = ?", (ready["hypothesis"],)
         ).fetchone() is None:
@@ -1105,7 +1195,7 @@ class Ledger(Projections):
         relevance: dict,
         agent: str,
         session: str,
-        token: str,
+        token: str = None,
         restatement: str = None,
         cwd=None,
         timeout: int = None,
@@ -1130,22 +1220,13 @@ class Ledger(Projections):
         self._watched(proof["body"], cwd)
         if isolated:
             self.review_execution("execution", proof["body"], cwd=cwd, timeout=timeout, isolated=True)
-        claim = self.record(
-            form=form,
-            body=body,
-            falsifier=falsifier,
-            names=names,
-            proof=proof,
-            relevance=relevance,
-            agent=agent,
-            session=session,
-            token=token,
-            restatement=restatement,
-        )
-        identifier = proof_id(claim, proof["kind"], proof["body"])
-        run = self.run(identifier, agent=agent, session=session, cwd=cwd, timeout=timeout,
+        saved = self.save_many([{
+            "form": form, "body": body, "falsifier": falsifier, "names": names, "proof": proof,
+            "relevance": relevance, "token": token, "restatement": restatement,
+        }], agent=agent, session=session)[0]
+        run = self.run(saved["proof"], agent=agent, session=session, cwd=cwd, timeout=timeout,
                        isolated=isolated)
-        return {"claim": claim, "proof": identifier, "run": run}
+        return dict(saved, run=run)
 
     def _consume_search(self, conn, ready: dict, agent: str, session: str) -> bool:
         """Return whether this transaction must write the Claim and provenance."""
@@ -1159,14 +1240,16 @@ class Ledger(Projections):
         ).fetchone()
         if found is None or (found["used"] is None and not found["fresh"]):
             raise StaleToken(
-                "search before you write: %r is not a fresh search by %s in session %s"
-                % (token, agent, session)
+                "%r is not a fresh search by %s in session %s; leave the token out, because "
+                "the ledger searches when you save" % (token, agent, session)
             )
         request = [
             ready["claim"], ready["form"], ready["text"], ready["falsifier"],
             sorted(ready["names"]), ready.get("restatement"), ready["kind"],
             ready["proof_body"], ready["horizon"], ready["hypothesis"], ready["direction"],
         ]
+        if ready.get("verdict") is not None:
+            request += [ready["verdict"], ready["note"]]
         encoded = json.dumps(request, sort_keys=True, separators=(",", ":")).encode("utf-8")
         digest = hashlib.sha256(encoded).hexdigest()
         if found["used"] is not None:
@@ -1634,19 +1717,29 @@ class Ledger(Projections):
             raise LedgerError(
                 "an execution proof is run by the store, not attested: %s" % proof_id
             )
-        if verdict not in VERDICTS:
-            raise Invalid("verdict %r is not one of %s" % (verdict, ", ".join(VERDICTS)))
-        if not note or not note.strip():
-            raise Invalid("an attested run needs the reason the Agent judged it so")
-
+        check_verdict(row["kind"], verdict, note)
         with self._write(agent, session) as conn:
-            cursor = conn.execute(
-                "INSERT INTO runs"
-                "(proof_id, how, verdict, note, observed_at, ran_at, ran_by, session_id) "
-                "VALUES (?, 'attested', ?, ?, ?, %s, ?, ?)" % STAMP,
-                (proof_id, verdict, note, observed_at, agent, session),
-            )
-            return cursor.lastrowid
+            return self._insert_verdict(
+                conn, proof_id, verdict, note, observed_at, agent, session)["seq"]
+
+    @staticmethod
+    def _insert_verdict(conn, proof_id, verdict, note, observed_at, agent, session, once=False):
+        """Write an attested Run. With `once`, an identical one already there is enough."""
+        if once:
+            held = conn.execute(
+                "SELECT * FROM runs WHERE proof_id = ? AND how = 'attested' AND verdict = ? "
+                "AND note = ? AND ran_by = ? AND session_id = ? ORDER BY seq LIMIT 1",
+                (proof_id, verdict, note, agent, session),
+            ).fetchone()
+            if held is not None:
+                return held
+        cursor = conn.execute(
+            "INSERT INTO runs"
+            "(proof_id, how, verdict, note, observed_at, ran_at, ran_by, session_id) "
+            "VALUES (?, 'attested', ?, ?, ?, %s, ?, ?)" % STAMP,
+            (proof_id, verdict, note, observed_at, agent, session),
+        )
+        return conn.execute("SELECT * FROM runs WHERE seq = ?", (cursor.lastrowid,)).fetchone()
 
     def supersede(self, new_claim: str, old_claim: str, agent: str, session: str,
                   reason: str) -> int:
