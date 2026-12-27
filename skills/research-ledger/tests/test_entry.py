@@ -281,6 +281,73 @@ class WakeExecution(EntryCase):
         self.assertTrue(first.exists())
         self.assertFalse(second.exists())
 
+    def refuse(self, check):
+        hid = self.hypothesis("this one waits for %s" % check)
+        return self.cli("status", hid, "--set", "deferred", "--reason", "waiting",
+                        "--wake-when", "later", "--wake-check", check, expect=2)["error"]
+
+    def test_a_check_that_names_no_program_is_refused(self):
+        for check in ("Ask-somebody when the data arrives", "scripts/nowhere --fast"):
+            with self.subTest(check=check):
+                error = self.refuse(check)
+                self.assertIn(check.split()[0], error)
+                self.assertIn("test -f", error)
+
+    def test_a_check_with_shell_signs_is_refused(self):
+        # The store starts one program. It would hand these signs over as words.
+        for check in ("test -f a && test -f b", "test -f a; test -f b", "ls | grep x", "ls > out"):
+            with self.subTest(check=check):
+                self.assertIn("sh -c", self.refuse(check))
+
+    def test_quoted_shell_signs_are_plain_text(self):
+        self.defer("sh -c 'test -f a && test -f b'")
+        self.defer("expr 5 '>' 3")
+
+    def test_a_check_is_looked_up_from_the_ledger_folder(self):
+        script = self.root / "ready.sh"
+        script.write_text("#!/bin/sh\n")
+        script.chmod(0o755)
+        self.defer("./ready.sh")
+
+    def test_wake_marks_a_stored_check_that_cannot_start(self):
+        # Older ledgers hold these. One of them must not hide the others.
+        good = self.defer("test -f /nowhere")
+        bad = [self.hypothesis("waits %d" % n) for n in range(2)]
+        led = Ledger.open(self.db)
+        try:
+            for hid, check in zip(bad, ("Ask-somebody now", "Ask the user's mother")):
+                led.connection.execute(
+                    "INSERT INTO hypothesis_status(hypothesis_id, parent_seq, status, reason,"
+                    " wake_when, wake_check, declared_at, declared_by, session_id) "
+                    "VALUES (?, ?, 'deferred', 'r', 'w', ?, '2026-01-01', 'a', 's')",
+                    (hid, led.status(hid)["seq"], check))
+        finally:
+            led.close()
+        shown = {row["hypothesis"]: row for row in self.cli("wake")["wake"]}
+        self.assertNotIn("cannot_start", shown[good])
+        for hid in bad:
+            self.assertTrue(shown[hid]["cannot_start"])
+        self.assertEqual(self.cli("wake", "--run", "--trusted-local")["wake"], [])
+
+
+class ListCountsWhatStands(EntryCase):
+    def test_withdrawn_and_replaced_claims_are_counted_apart(self):
+        hid = self.hypothesis()
+        claims = []
+        for value in ("one", "two", "three"):
+            token = self.cli("search", value)["token"]
+            claims.append(self.cli(
+                "record", "--form", "prose", "--body", "the count is %s" % value,
+                "--falsifier", "another count", "--name", "count", "--hypothesis", hid,
+                "--direction", "supports", "--proof-kind", "citation", "--horizon-days", "90",
+                "--proof-body", json.dumps(
+                    {"source": "a paper", "quote": value, "read_on": "2026-08-29"}),
+                "--token", token)["claim"])
+        self.cli("retract", claims[0], "--because", "withdrawn", "--reason", "misread")
+        self.cli("supersede", "--claim", claims[2], "--replaces", claims[1], "--reason", "newer")
+        row = self.cli("list")["hypotheses"][0]
+        self.assertEqual((row["supports"], row["inactive"]), (1, 2))
+
 
 class UnrunProofs(EntryCase):
     def test_a_grade_of_zero_says_whether_a_proof_is_merely_unrun(self):

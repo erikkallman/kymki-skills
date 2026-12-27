@@ -1,8 +1,8 @@
 # Plan: make the ledger simpler
 
 Written on 2026-12-27. The user asked for an implementation plan for the points in
-[the discussion of 2026-12-26](SIMPLIFY-2026-12-26.md). **Nothing is built yet.** The
-user decides when it starts.
+[the discussion of 2026-12-26](SIMPLIFY-2026-12-26.md). The user started the work on the
+same day.
 
 ## Goal
 
@@ -23,10 +23,9 @@ ledger does it. That is [decision 1](#decisions-for-the-user).
 
 ## Rules for the whole plan
 
-1. **Work in a separate copy.** The installed skill, `~/.claude/skills/research-ledger`,
-   is a link to this folder. Ledger B runs the ledger through that link. A half-done
-   change here would reach real research at once. So we build in a second Git worktree,
-   on its own branch. The live folder changes once, at the end, when the user agrees.
+1. **Work in this folder.** The installed skill, `~/.claude/skills/research-ledger`, is a
+   link to it, so each change is live at once. The first version of this plan used a
+   separate copy for that reason. The user decided on 2026-12-27 that it is not needed.
 2. **Do not change the database format.** It stays at version 5. Then we can go back to
    the old code at any time, and it still opens every ledger.
 3. **Old commands keep working.** Scripts in real research call them. A joined command
@@ -194,7 +193,9 @@ code, and nobody has needed it in eight ledgers.
 Ledger B, the new rule rejects the 8 checks above and accepts the other 4. On a copy
 of Ledger A it accepts all 8.
 **Tests**: `test_store.py`, `test_surface.py`, `test_entry.py`.
-**Status**: Not Started
+**Status**: Complete. The rule for wake checks rejects 8 and accepts 4 in the copy of
+Ledger B, and accepts all 8 in Ledger A. A stored check with an open quote made
+`wake` fail for every question. That is fixed too.
 
 ## Stage 2: Join the reading commands
 **Goal**: One command to see everything, and one to read any single thing.
@@ -276,7 +277,7 @@ rule from today's guide disappears without a line in the log that says why.
 **Tests**: A test that runs the examples, and `scripts/validate_skills.py`.
 **Status**: Not Started
 
-## Stage 5: Try it, then go live
+## Stage 5: Try it with agents
 **Goal**: Show that agents work at least as well with the new ledger.
 
 1. **Three small tasks**, new for this plan: save cited findings, pick up another
@@ -285,14 +286,14 @@ rule from today's guide disappears without a line in the log that says why.
 2. **The two long tasks again**, with Haiku 5.5, seed 302 and the task code of the
    earlier run (`6c9bbe5`). Only the ledger differs. The earlier run found 72 of 76, with
    4 false claims, in 95 minutes and 52.4 million input tokens.
-3. **Go live** when the user agrees: bring the branch into the live folder. To go back,
-   check out the commit before it.
+3. **Merge the branch** when the user agrees. To go back, check out the commit before
+   stage 1.
 
 | What we see | What we do |
 | --- | --- |
-| 70 findings or more, at most 4 false claims, and every cited finding has a verdict | Ask the user to go live |
-| Fewer findings or more false claims | Read the logs for the cause before anything else. Do not go live |
-| Good findings, but no less time or fewer tokens | Still ask to go live. Quality is the goal, and cost is only reported |
+| 70 findings or more, at most 4 false claims, and every cited finding has a verdict | Ask the user to merge |
+| Fewer findings or more false claims | Read the logs for the cause before anything else. Do not merge |
+| Good findings, but no less time or fewer tokens | Still ask to merge. Quality is the goal, and cost is only reported |
 
 One run on two tasks cannot prove a small difference. It can show that we broke
 something.
@@ -336,3 +337,4 @@ Stage 5 comes last.
   locked step. A trial with eight agents missed 0 of 700 pairs. Today's way missed all.
 - **2026-12-27, decided**: The user chose the search inside the save. All decisions are
   made. The user has not yet said when to start.
+- **2026-12-27, start**: The user said to build the plan here, without a separate copy.

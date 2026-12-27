@@ -29,7 +29,7 @@ from ledger.environment import WatchTooLarge, code_in, execution_review, hash_fi
 from ledger.environment import fingerprint as environment_fingerprint
 from ledger import isolation
 from ledger.project import Projections, readable
-from ledger.runner import DEFAULT_TIMEOUT, OUTPUT_LIMIT, execute, verdict_for
+from ledger.runner import DEFAULT_TIMEOUT, OUTPUT_LIMIT, cannot_start, execute, verdict_for
 from ledger.validate import Invalid, check_claim, check_proof, check_relevance, check_timeout, fold
 
 VERDICTS = ("pass", "fail", "error", "inconclusive")
@@ -710,6 +710,14 @@ class Ledger(Projections):
                 "a deferred hypothesis needs a wake condition and a cheap way to test it; "
                 "deferral without one is abandonment with better manners"
             )
+        if status == "deferred":
+            problem = cannot_start(wake_check, self._path.parent)
+            if problem:
+                raise Invalid(
+                    "this wake check cannot run: %s. Name one program, or write "
+                    "sh -c \"...\" for a shell line. If you wait for a person, test for the "
+                    "file that will hold the answer: test -f answer.md" % problem
+                )
         with self._write(agent, session) as conn:
             parent = self.status(hypothesis)
             if parent is None or parent["seq"] != parent_seq:
@@ -903,7 +911,9 @@ class Ledger(Projections):
                     }
                 )
         candidates.sort(key=lambda item: (-item["shared_words"] - item["shared_names"], item["claim"]))
-        candidates = candidates[:limit]
+        candidates = [
+            dict(item, state=self.claim_state(item["claim"])) for item in candidates[:limit]
+        ]
 
         token = "t_%s" % secrets.token_hex(8)
         with self._write(agent, session) as conn:
@@ -1173,6 +1183,7 @@ class Ledger(Projections):
         session: str,
         reason: str,
     ) -> int:
+        self._require_claims(claim)
         with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO phrasings"
@@ -1304,6 +1315,7 @@ class Ledger(Projections):
             )
         if not reason or not reason.strip():
             raise Invalid("a retraction needs its reason in words")
+        self._require_claims(claim)
         if because == "failing_run":
             if run_seq is None:
                 raise Invalid("a retraction citing a failing run needs that run")
@@ -1343,11 +1355,7 @@ class Ledger(Projections):
                               agent: str, session: str) -> int:
         if claim_a == claim_b:
             raise LedgerError("a claim cannot contradict itself")
-        for identifier in (claim_a, claim_b):
-            if self._conn.execute(
-                "SELECT 1 FROM claims WHERE id = ?", (identifier,)
-            ).fetchone() is None:
-                raise LedgerError("no claim %r in this ledger" % identifier)
+        self._require_claims(claim_a, claim_b)
         with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO contradictions"
@@ -1362,6 +1370,7 @@ class Ledger(Projections):
         """Record whether a later reader could act on this Claim."""
         if not usable and not (note and note.strip()):
             raise Invalid("say what you could not act on, or the report teaches nobody")
+        self._require_claims(claim)
         with self._write(agent, session) as conn:
             cursor = conn.execute(
                 "INSERT INTO readbacks(claim_id, usable, note, read_at, read_by, session_id) "
@@ -1636,14 +1645,50 @@ class Ledger(Projections):
 
     def supersede(self, new_claim: str, old_claim: str, agent: str, session: str,
                   reason: str) -> int:
+        """Say that a newer Claim replaces an older one.
+
+        A circle would leave every Claim in it replaced and none standing, so
+        the check runs inside the write, where no other Agent can add a link.
+        """
+        if not reason or not reason.strip():
+            raise Invalid("a replacement needs its reason in words")
+        if new_claim == old_claim:
+            raise LedgerError("a claim cannot replace itself")
+        self._require_claims(new_claim, old_claim)
         with self._write(agent, session) as conn:
-            cursor = conn.execute(
+            if old_claim in self._replaced_by(new_claim):
+                raise LedgerError(
+                    "%s already replaces %s, directly or through others; replacing it back "
+                    "would close a circle and leave neither standing" % (old_claim, new_claim)
+                )
+            conn.execute(
                 "INSERT OR IGNORE INTO supersessions"
                 "(old_claim_id, new_claim_id, reason, declared_at, declared_by, session_id) "
                 "VALUES (?, ?, ?, %s, ?, ?)" % STAMP,
                 (old_claim, new_claim, reason, agent, session),
             )
-            return cursor.lastrowid
+            return conn.execute(
+                "SELECT seq FROM supersessions "
+                "WHERE old_claim_id = ? AND new_claim_id = ? AND declared_by = ?",
+                (old_claim, new_claim, agent),
+            ).fetchone()["seq"]
+
+    def _replaced_by(self, claim: str) -> set:
+        """Every Claim that replaces this one, directly or through others."""
+        found, waiting = set(), [claim]
+        while waiting:
+            for row in self._conn.execute(
+                "SELECT new_claim_id FROM supersessions WHERE old_claim_id = ?", (waiting.pop(),)
+            ).fetchall():
+                if row["new_claim_id"] not in found:
+                    found.add(row["new_claim_id"])
+                    waiting.append(row["new_claim_id"])
+        return found
+
+    def _require_claims(self, *claims) -> None:
+        for claim in claims:
+            if self.claim_row(claim) is None:
+                raise LedgerError("no claim %s in this ledger" % claim)
 
     def superseded(self, claim: str) -> bool:
         return (

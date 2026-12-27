@@ -12,7 +12,7 @@ import json
 from collections import defaultdict
 
 from ledger.environment import execution_review
-from ledger.runner import execute
+from ledger.runner import cannot_start, execute
 from ledger.sources import uses
 
 
@@ -530,11 +530,13 @@ class Projections:
         out = []
         for row in rows:
             counts = self._conn.execute(
-                "SELECT direction, COUNT(*) AS n FROM relevances "
-                "WHERE hypothesis_id = ? GROUP BY direction",
+                "SELECT direction, claim_id IN (SELECT claim_id FROM retractions UNION "
+                "SELECT old_claim_id FROM supersessions) AS gone, "
+                "COUNT(DISTINCT claim_id) AS n FROM relevances "
+                "WHERE hypothesis_id = ? GROUP BY direction, gone",
                 (row["id"],),
             ).fetchall()
-            bearing = {c["direction"]: c["n"] for c in counts}
+            bearing = {c["direction"]: c["n"] for c in counts if not c["gone"]}
             out.append(
                 {
                     "hypothesis": row["id"],
@@ -543,6 +545,8 @@ class Projections:
                     "supports": bearing.get("supports", 0),
                     "refutes": bearing.get("refutes", 0),
                     "neutral": bearing.get("neutral", 0),
+                    # Retracted or replaced, so none of the three above.
+                    "inactive": sum(c["n"] for c in counts if c["gone"]),
                 }
             )
         # The size of the store, not the size of this page. Returning the page
@@ -578,6 +582,11 @@ class Projections:
                 "wake_check": row["wake_check"],
                 "deferred_by": row["declared_by"],
             }
+            problem = cannot_start(row["wake_check"], self._path.parent)
+            if problem:
+                if not run:
+                    awake.append(dict(entry, cannot_start=problem))
+                continue
             review = execution_review(
                 row["wake_check"], self._path.parent, WAKE_TIMEOUT,
                 database=str(self._path.resolve()), hypothesis=row["hypothesis_id"],

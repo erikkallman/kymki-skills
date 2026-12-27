@@ -244,5 +244,53 @@ class Leases(SurfaceCase):
         self.assertEqual(answer["abandoned"], [])
 
 
+
+class RefusalsNameTheProblem(SurfaceCase):
+    def supersede(self, claim, replaces, reason="tighter bound", expect=0):
+        return self.cli("supersede", "--claim", claim, "--replaces", replaces,
+                        "--reason", reason, expect=expect)
+
+    def test_a_claim_cannot_replace_itself(self):
+        claim, _ = self.claim()
+        self.assertIn("itself", self.supersede(claim, claim, expect=3)["error"])
+
+    def test_replacements_cannot_form_a_circle(self):
+        # Each claim in a circle is replaced, so none of them is left standing.
+        first, second, third = (self.claim("the residual is %d" % n)[0] for n in range(3))
+        self.supersede(second, first)
+        self.supersede(third, second)
+        self.assertIn("circle", self.supersede(first, third, expect=3)["error"])
+        self.assertEqual(self.cli("show", third)["state"], "current")
+
+    def test_a_replacement_needs_a_reason(self):
+        first, second = (self.claim("the residual is %d" % n)[0] for n in range(2))
+        self.assertIn("reason", self.supersede(second, first, reason=" ", expect=2)["error"])
+
+    def test_the_same_replacement_twice_is_one_row(self):
+        first, second, third = (self.claim("the residual is %d" % n)[0] for n in range(3))
+        seq = self.supersede(second, first)["supersession"]
+        self.supersede(third, second)
+        self.assertEqual(self.supersede(second, first)["supersession"], seq)
+
+    def test_an_unknown_claim_is_named(self):
+        claim, _ = self.claim()
+        for command in (
+            ("supersede", "--claim", claim, "--replaces", "c_nope", "--reason", "r"),
+            ("supersede", "--claim", "c_nope", "--replaces", claim, "--reason", "r"),
+            ("rephrase", "--claim", "c_nope", "--parent", "1", "--body", "b", "--reason", "r"),
+            ("retract", "c_nope", "--because", "withdrawn", "--reason", "r"),
+            ("readback", "c_nope", "--usable"),
+        ):
+            with self.subTest(command=command[0]):
+                self.assertIn("no claim c_nope", self.cli(*command, expect=3)["error"])
+
+    def test_search_says_whether_a_claim_still_stands(self):
+        old, _ = self.claim("the residual falls below 1e-8 slowly")
+        new, _ = self.claim("the residual falls below 1e-8 quickly")
+        self.supersede(new, old)
+        found = self.cli("search", "the residual falls below 1e-8")["candidates"]
+        self.assertEqual({row["claim"]: row["state"] for row in found},
+                         {old: "superseded", new: "current"})
+
 if __name__ == "__main__":
     unittest.main()

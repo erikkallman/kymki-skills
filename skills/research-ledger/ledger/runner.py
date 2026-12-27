@@ -12,6 +12,7 @@ import os
 import re
 import selectors
 import shlex
+import shutil
 import signal
 import subprocess
 import time
@@ -33,6 +34,30 @@ def command_argv(command):
     if not argv or not argv[0]:
         raise Invalid("a command needs an executable")
     return argv
+
+
+#: Signs a shell acts on. `execute` starts one program and no shell, so it would
+#: hand these to the program as plain words.
+SHELL_SIGNS = ("&&", "||", "|", ";", "&", ">", ">>", "<", "2>")
+
+
+def cannot_start(command: str, cwd):
+    """Say why this command line can never run here, or return None."""
+    try:
+        argv = command_argv(command)
+    except Invalid as error:
+        return str(error)
+    for word in argv:
+        quoted = any(mark + word + mark in command for mark in "'\"") or "\\" + word in command
+        if (word in SHELL_SIGNS or word.endswith(";")) and not quoted:
+            return "%r needs a shell, and the store starts one program without one" % word
+    program = argv[0]
+    if "/" in program:
+        path = os.path.join(str(cwd), program)
+        found = os.path.isfile(path) and os.access(path, os.X_OK)
+    else:
+        found = shutil.which(program) is not None
+    return None if found else "there is no program %r here" % program
 
 
 def _capture(process, deadline, limit, output):
