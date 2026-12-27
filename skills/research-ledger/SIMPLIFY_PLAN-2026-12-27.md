@@ -91,7 +91,7 @@ the same in different words.
 | --- | --- | --- | --- |
 | 1 | Must an agent search before each save? | **Open.** The assistant would let the ledger search at every save | Stage 3 |
 | 2 | Do we show complaints about unclear claims, or stop asking? | **Show them.** The user decided on 2026-12-27 | Stage 2 |
-| 3 | Do we drop `merge`? | **Open.** The assistant would only take it out of the guide | Stage 4 |
+| 3 | Do we drop `merge`? | **Take it out of the guide for now.** The user decided on 2026-12-27, and may look at it again later | Stage 4 |
 
 ### Decision 1: what a search before a save is for
 
@@ -132,9 +132,33 @@ We replayed all 400 saves on copies of the two real ledgers:
 | Saves where an older claim shared 60% of the words | 11 | 8 |
 | Of those, one was among the three shown | 10 | 8 |
 
-**What it does not solve**: a duplicate gets saved first and shown after. The agent then
-adds its proof to the older claim and withdraws the new one. An agent can still ignore
-the answer. A copy in very different words, under other names, can still slip through.
+**The search runs before the save, in one locked step.** The user asked about races
+between agents. Only one agent can write at a time. So the ledger takes the write lock,
+searches, saves, and lets go. No other agent can save in between.
+
+Today's way does have that race. Two agents search, neither finds anything, and both
+save. We let eight agents save one finding in different words at the same moment, 25
+times. We counted the pairs where neither agent was shown the other's claim:
+
+| | Pairs of claims | Missed by both agents |
+| --- | --- | --- |
+| Today: the agent searches, then saves | 700 | 700 |
+| Proposed: the ledger does both in one step | 700 | 0 |
+
+This is the worst case, with all agents at once. The second row comes from a trial
+script, not from finished code. The trial counted every similar claim that the search
+found, not only the three closest.
+
+**Why the agent does not read the result before the save.** That needs two steps, and
+another agent can save between them. Stopping the save until somebody has read the
+result would stop almost every save: in the real ledgers, 396 of 400 had some claim with
+similar words or names. The preview of a command proof does show the similar claims,
+because the agent stops there anyway. The locked search at the save still follows.
+
+**What it does not solve**: the agent sees a duplicate only after its own save. It then
+adds its proof to the older claim and withdraws the new one. Only the later of two agents
+is told. An agent can still ignore the answer. A copy in very different words, under
+other names, can still slip through.
 
 **Search as a command stays.** It is the only way to find a claim by its words. The
 guide will say when it pays: before you start to test something, because the answer may
@@ -208,15 +232,16 @@ the overview runs nothing.
 - **An agent can never give the verdict of a command.** `record` refuses `verdict` on a
   command proof ([ADR 0007](docs/adr/0007-let-the-store-run-executable-proofs.md)).
 - A batch may carry verdicts. It still runs no commands.
-- **The ledger searches at every save** (decision 1, open). It writes the search and what
-  it found to the search table, in the same step as the claim. So the database format
-  stays the same. The answer holds the three closest claims under `similar`. A token
+- **The ledger searches at every save** (decision 1, open). The search comes first, and
+  shares one write transaction with the claim. The search table keeps all that it found,
+  so the database format stays the same. The answer holds the three closest claims under `similar`. A token
   from an earlier search is still accepted, so old scripts work.
 - **Sending a save again stays safe.** Without a token, the ledger skips a save that the
   same agent already made in the same session with the same content.
 - `observe` still works, outside the guide. `run` and `attest` stay, for testing a
   stored proof later.
-- New decision record 0020: the ledger searches at each save, not the agent. It changes a consequence of
+- New decision record 0020: the ledger searches at each save, not the agent. It changes
+  a consequence of
   [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md) and of
   [ADR 0015](docs/adr/0015-put-canonical-names-in-the-claim-id.md), which counts on the
   search to catch one claim saved under different names.
@@ -225,7 +250,8 @@ the overview runs nothing.
 stores today can be stored with one `record`. Two saves without a token leave the same
 rows as one. Two agents who save the same claim at the same time still get one claim
 and two authors. Every new claim has a stored search, and the same save on the same
-ledger always shows the same similar claims.
+ledger always shows the same similar claims. When eight agents save at once, the later
+agent of each pair finds the earlier claim.
 **Tests**: `test_record.py`, `test_runs.py`, `test_store.py`, `test_acceptance.py`.
 **Status**: Not Started
 
@@ -240,7 +266,8 @@ ledger always shows the same similar claims.
   place.
 - `references/` gets one page for rare commands (`purge`, `bears`, `contradict`,
   `rephrase`) and one for what each command returns.
-- `merge` leaves the guide (decision 3). Old merges still count.
+- `merge` leaves the guide (decision 3, decided). The code stays, and old merges still
+  count.
 - `bench/trace_summary.py` learns the name `overview`. `CONTEXT.md` and
   `agents/openai.yaml` still match the guide.
 
@@ -304,3 +331,6 @@ Stage 5 comes last.
 - **2026-12-27, search again**: The user asked why search should be optional and not
   mandatory or off. The assistant withdrew "optional" and proposed that the ledger
   searches at every save, after replaying the 400 real saves.
+- **2026-12-27, races**: The user decided to take `merge` out for now, and asked whether a
+  search after the save could lead to races. The search comes before the save, in the same
+  locked step. A trial with eight agents missed 0 of 700 pairs. Today's way missed all.
