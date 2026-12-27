@@ -1,0 +1,224 @@
+# Plan: make the ledger simpler
+
+Written on 2026-12-27. The user asked for an implementation plan for the points in
+[the discussion of 2026-12-26](SIMPLIFY-2026-12-26.md). **Nothing is built yet.** The
+user decides when it starts.
+
+## Goal
+
+An agent has less to learn, choose between and write, and each step it takes does its
+job. The findings stay as traceable as today. "Simpler" has the meaning that the
+[discussion](SIMPLIFY-2026-12-26.md#what-simpler-means-here) gives it.
+
+| | Today | After |
+| --- | --- | --- |
+| Commands in the guide | 26 | 20 |
+| Commands to pick up earlier work | Up to 4, then 1 for each question | 1, then 1 for each question |
+| Commands to save a cited finding with its verdict | 3 | 1 |
+| Commands to save a finding and run its proof | 2 | 1 |
+| Lines in the guide | 497 | At most 300 |
+
+The two rows about saving assume that search becomes optional. That is
+[decision 1](#decisions-for-the-user).
+
+## Rules for the whole plan
+
+1. **Work in a separate copy.** The installed skill, `~/.claude/skills/research-ledger`,
+   is a link to this folder. Ledger B runs the ledger through that link. A half-done
+   change here would reach real research at once. So we build in a second Git worktree,
+   on its own branch. The live folder changes once, at the end, when the user agrees.
+2. **Do not change the database format.** It stays at version 5. Then we can go back to
+   the old code at any time, and it still opens every ledger.
+3. **Old commands keep working.** Scripts in real research call them. A joined command
+   leaves the guide, but the program still accepts it. Its answer only changes where
+   stage 1 fixes a fault. New answers only add keys.
+4. **Do not write to a real ledger.** We test on copies and delete them afterwards.
+   Opening an older ledger upgrades it, so even a read needs a copy.
+5. **Write the test first.** All tests pass before each commit.
+6. **Record each decision** in the discussion's log. A change to an earlier decision
+   gets its own record in `docs/adr/`.
+
+## What we checked before writing this
+
+We ran small trials on copies of the two real ledgers, and on an empty ledger.
+
+**One overview is smaller than the four commands it replaces.** This answers open
+question 2 of the discussion.
+
+| Bytes, all questions included | `list`, `queue`, `wake` and `leases` | One overview (trial) |
+| --- | --- | --- |
+| Ledger B, 40 questions | 17,520 | 14,535 |
+| Ledger A, 71 questions | 49,196 | 33,503 |
+
+The trial left out the claim counts of each question, so the real one will be a little
+larger. It also showed waiting questions twice. Most of its size is the text of settled
+questions.
+
+**Saving works without a search token, with one small gap.** We saved one claim twice,
+with two tokens. The ledger kept one claim, one proof and one link to the question. It
+only noted twice that an agent had said it.
+
+**`supersede` has a worse fault than we knew.** If A replaces B and B replaces A, the
+ledger accepts both. Then both claims drop out of the current view. It also accepts an
+empty reason, and it reports a wrong number when the same pair is sent twice.
+
+**Most wake checks in Ledger B cannot work.** The ledger starts one program and does
+not use a shell. Of 12 stored checks, 5 name a program that does not exist today. Three
+more contain signs such as `&&`, which the ledger passes on as plain words. All 8 checks
+in Ledger A name a program that exists.
+
+**The long tasks cannot test the attesting step.** Their ledgers hold hundreds of
+command proofs and 1 citation. So stage 5 needs small tests of its own.
+
+## Decisions for the user
+
+| | Question | The assistant's choice | Needed before |
+| --- | --- | --- | --- |
+| 1 | Must an agent search before each save? | No. Make it optional | Stage 3 |
+| 2 | Do we show complaints about unclear claims, or stop asking? | Show them | Stage 2 |
+| 3 | Do we drop `merge`? | Take it out of the guide only. Removing the code gains nothing for an agent | Stage 4 |
+
+**The risk in decision 1**: one fact may end up as two claims in very different words.
+We found no duplicates in the real ledgers, but our check would not see that kind.
+
+## Stage 1: Fix the faults
+**Goal**: The ledger refuses bad input clearly, and its counts are right.
+
+- `supersede` refuses a claim that replaces itself, a circle of any length, an empty
+  reason and an unknown claim. The same pair sent twice returns the number of the
+  first one.
+- `rephrase`, `retract` and `readback` name the unknown claim, and no longer say
+  "FOREIGN KEY constraint failed".
+- Deferring a question refuses a wake check that cannot start: the program does not
+  exist, or a bare shell sign is among the words. The message shows two ways out:
+  `sh -c "..."` for a shell line, and `test -f answer.md` when you wait for a person.
+- `wake` marks a stored check that cannot start. It does not change it.
+- `list` counts only claims that still stand. It gives the withdrawn ones their own
+  number.
+
+**Success Criteria**: Each fault has a test that fails on today's code. On a copy of
+Ledger B, the new rule rejects the 8 checks above and accepts the other 4. On a copy
+of Ledger A it accepts all 8.
+**Tests**: `test_store.py`, `test_surface.py`, `test_entry.py`.
+**Status**: Not Started
+
+## Stage 2: Join the reading commands
+**Goal**: One command to see everything, and one to read any single thing.
+
+- **`overview`** is new. It returns, in this order: questions to check next, with the
+  reasons for their order; questions that nobody has judged; questions that wait, and
+  for what; settled questions; and running or abandoned proofs, only when there are any.
+  Each question appears once. It never runs a command.
+- The overview shows 50 settled questions at a time and always gives the total.
+- **`show` on a question** returns all that `dossier` returns, with the same caps. It
+  adds why the question was settled or deferred.
+- **`show` on a claim** adds the proofs that nobody has run or attested.
+- **Complaints get seen** (decision 2). `show` gives the open complaints about a claim
+  or a question. A complaint closes when somebody rewords the claim after it.
+- `list`, `queue`, `leases`, `dossier` and `grade` still work, outside the guide.
+  `wake` stays in the guide for running a check, and `status` for setting a state.
+
+**Success Criteria**: On copies of both real ledgers, the overview names every question
+that the four commands name, and is smaller than their sum. No key of `dossier`,
+`grade` or `status` is missing from `show`. Three complaints appear in Ledger A.
+**Tests**: `test_entry.py`, `test_dossier.py`, `test_shapes.py`. One test proves that
+the overview runs nothing.
+**Status**: Not Started
+
+## Stage 3: Join the saving commands
+**Goal**: One command saves a finding together with its test or its verdict.
+
+| The proof | What `record` does |
+| --- | --- |
+| A command, with `--run` | Shows the command first. Saves and runs it after approval, as `observe` does today |
+| A command, without `--run` | Saves it, and says that nobody has tested it |
+| A citation, derivation or measurement, with `verdict` and `note` | Saves the claim and the verdict in one step, or neither |
+| The same kinds, without a verdict | Saves it, and says that nobody has attested it |
+
+- **An agent can never give the verdict of a command.** `record` refuses `verdict` on a
+  command proof ([ADR 0007](docs/adr/0007-let-the-store-run-executable-proofs.md)).
+- A batch may carry verdicts. It still runs no commands.
+- **Search becomes optional** (decision 1). A save without a token writes a row in the
+  search table that says no search was made. So the database format stays the same, and
+  an auditor can see the difference. A token still works as today.
+- **Sending a save again stays safe.** Without a token, the ledger skips a save that the
+  same agent already made in the same session with the same content.
+- `observe` still works, outside the guide. `run` and `attest` stay, for testing a
+  stored proof later.
+- New decision record 0020: search is a way to find claims, not a condition for
+  writing. It changes a consequence of
+  [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md).
+
+**Success Criteria**: Everything that `observe`, and `record` followed by `attest`,
+stores today can be stored with one `record`. Two saves without a token leave the same
+rows as one. Two agents who save the same claim at the same time still get one claim
+and two authors.
+**Tests**: `test_record.py`, `test_runs.py`, `test_store.py`, `test_acceptance.py`.
+**Status**: Not Started
+
+## Stage 4: Write the shorter guide
+**Goal**: An agent finds what it needs for normal work on one short page.
+
+- `SKILL.md` keeps daily work: start, read, save, correct, order questions, wait, and
+  store files. Saving is explained once.
+- It gets an example for a verdict and one for `retract`.
+- One rule for files: store data that may change or disappear, and read the rest in
+  place.
+- `references/` gets one page for rare commands (`purge`, `bears`, `contradict`,
+  `rephrase`) and one for what each command returns.
+- `merge` leaves the guide (decision 3). Old merges still count.
+- `bench/trace_summary.py` learns the name `overview`. `CONTEXT.md` and
+  `agents/openai.yaml` still match the guide.
+
+**Success Criteria**: At most 300 lines. Every example in the guide runs in a test. No
+rule from today's guide disappears without a line in the log that says why.
+**Tests**: A test that runs the examples, and `scripts/validate_skills.py`.
+**Status**: Not Started
+
+## Stage 5: Try it, then go live
+**Goal**: Show that agents work at least as well with the new ledger.
+
+1. **Three small tasks**, new for this plan: save cited findings, pick up another
+   agent's work, and correct a finding that others rest on. One agent uses the old
+   ledger and one uses the new one.
+2. **The two long tasks again**, with Haiku 5.5, seed 302 and the task code of the
+   earlier run (`6c9bbe5`). Only the ledger differs. The earlier run found 72 of 76, with
+   4 false claims, in 95 minutes and 52.4 million input tokens.
+3. **Go live** when the user agrees: bring the branch into the live folder. To go back,
+   check out the commit before it.
+
+| What we see | What we do |
+| --- | --- |
+| 70 findings or more, at most 4 false claims, and every cited finding has a verdict | Ask the user to go live |
+| Fewer findings or more false claims | Read the logs for the cause before anything else. Do not go live |
+| Good findings, but no less time or fewer tokens | Still ask to go live. Quality is the goal, and cost is only reported |
+
+One run on two tasks cannot prove a small difference. It can show that we broke
+something.
+
+**Success Criteria**: The first row of the table.
+**Tests**: The live runs. They use the user's Claude plan, so we check the allowance
+and ask first.
+**Status**: Not Started
+
+## What this plan leaves out
+
+- **A report made from the ledger.** It would be an addition.
+- **A save that stops at a similar claim.** It would mostly give false alarms.
+- **Joining `retract`, `supersede`, `contradict` and `rephrase`.** Each tells a later
+  reader something else.
+- **Deleting old commands from the code.** That would break scripts and teach an agent
+  nothing.
+
+## Order
+
+Stage 1 stands alone and needs no decision. Stages 2 and 3 do not depend on each other,
+but both change `cli.py`, so we do them one after the other. Stage 4 needs both.
+Stage 5 comes last.
+
+## Log
+
+- **2026-12-27**: Plan written. The trials above found the circle in `supersede` and
+  the shell signs in wake checks. The first count of broken wake checks was wrong,
+  because it looked for programs from the wrong folder. The table holds the corrected
+  count.
