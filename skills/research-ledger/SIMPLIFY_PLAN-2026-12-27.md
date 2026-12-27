@@ -18,8 +18,8 @@ job. The findings stay as traceable as today. "Simpler" has the meaning that the
 | Commands to save a finding and run its proof | 2 | 1 |
 | Lines in the guide | 497 | At most 300 |
 
-The two rows about saving assume that search becomes optional. That is
-[decision 1](#decisions-for-the-user).
+The two rows about saving assume that an agent no longer runs a search before each
+save. That is [decision 1](#decisions-for-the-user).
 
 ## Rules for the whole plan
 
@@ -89,7 +89,7 @@ the same in different words.
 
 | | Question | Answer | Needed before |
 | --- | --- | --- | --- |
-| 1 | Must an agent search before each save? | **Open.** The assistant would make it optional | Stage 3 |
+| 1 | Must an agent search before each save? | **Open.** The assistant would let the ledger search at every save | Stage 3 |
 | 2 | Do we show complaints about unclear claims, or stop asking? | **Show them.** The user decided on 2026-12-27 | Stage 2 |
 | 3 | Do we drop `merge`? | **Open.** The assistant would only take it out of the guide | Stage 4 |
 
@@ -105,11 +105,40 @@ other still stands.
 A search only helps when somebody reads the answer. Most agents sent the search and the
 save together. So today the rule costs a step and gives little protection.
 
-**The risk if it is optional**: one fact may end up as two claims in very different words.
-We found no duplicates in the real ledgers, but our check would not see that kind.
+The assistant first proposed to make the search optional. The user objected on
+2026-12-27: predictability and traceability matter, so why not mandatory or off? The
+objection is right. With an optional search, some claims have one and some do not, and
+it depends on the agent.
 
-**Search itself stays.** It is the only way to find a claim by its words. The guide will
-say when it pays: before you start to test something, because the answer may exist.
+| Choice | Predictable? | What the record can tell later |
+| --- | --- | --- |
+| Mandatory, by the agent (today) | Yes | That a search ran. It suggests that somebody read it, and often nobody did |
+| Optional | No | A search for some claims only |
+| Off | Yes | Nothing about similar claims |
+| **Mandatory, by the ledger** | Yes | Which similar claims the ledger knew at each save |
+
+**The assistant now proposes the last one.** Each save searches with the claim's own
+words and names. It stores what it found and returns the three closest claims, with
+their state, next to the new claim's ID. The agent has no extra step and cannot skip it.
+The save never stops, because similar words are rarely a duplicate. The record says that
+the ledger looked. It does not say that an agent read the answer.
+
+We replayed all 400 saves on copies of the two real ledgers:
+
+| | Ledger B | Ledger A |
+| --- | --- | --- |
+| Time for one search | 4 ms | 3 ms |
+| Size of the three closest claims, median | 1.1 KB | 1.3 KB |
+| Saves where an older claim shared 60% of the words | 11 | 8 |
+| Of those, one was among the three shown | 10 | 8 |
+
+**What it does not solve**: a duplicate gets saved first and shown after. The agent then
+adds its proof to the older claim and withdraws the new one. An agent can still ignore
+the answer. A copy in very different words, under other names, can still slip through.
+
+**Search as a command stays.** It is the only way to find a claim by its words. The
+guide will say when it pays: before you start to test something, because the answer may
+exist.
 
 ### Decision 3: what `merge` is for
 
@@ -179,15 +208,15 @@ the overview runs nothing.
 - **An agent can never give the verdict of a command.** `record` refuses `verdict` on a
   command proof ([ADR 0007](docs/adr/0007-let-the-store-run-executable-proofs.md)).
 - A batch may carry verdicts. It still runs no commands.
-- **Search becomes optional** (decision 1). A save without a token writes a row in the
-  search table that says no search was made. So the database format stays the same, and
-  an auditor can see the difference. A token still works as today.
+- **The ledger searches at every save** (decision 1, open). It writes the search and what
+  it found to the search table, in the same step as the claim. So the database format
+  stays the same. The answer holds the three closest claims under `similar`. A token
+  from an earlier search is still accepted, so old scripts work.
 - **Sending a save again stays safe.** Without a token, the ledger skips a save that the
   same agent already made in the same session with the same content.
 - `observe` still works, outside the guide. `run` and `attest` stay, for testing a
   stored proof later.
-- New decision record 0020: search is a way to find claims, not a condition for
-  writing. It changes a consequence of
+- New decision record 0020: the ledger searches at each save, not the agent. It changes a consequence of
   [ADR 0003](docs/adr/0003-identify-a-claim-by-its-first-phrasing.md) and of
   [ADR 0015](docs/adr/0015-put-canonical-names-in-the-claim-id.md), which counts on the
   search to catch one claim saved under different names.
@@ -195,7 +224,8 @@ the overview runs nothing.
 **Success Criteria**: Everything that `observe`, and `record` followed by `attest`,
 stores today can be stored with one `record`. Two saves without a token leave the same
 rows as one. Two agents who save the same claim at the same time still get one claim
-and two authors.
+and two authors. Every new claim has a stored search, and the same save on the same
+ledger always shows the same similar claims.
 **Tests**: `test_record.py`, `test_runs.py`, `test_store.py`, `test_acceptance.py`.
 **Status**: Not Started
 
@@ -248,7 +278,8 @@ and ask first.
 ## What this plan leaves out
 
 - **A report made from the ledger.** It would be an addition.
-- **A save that stops at a similar claim.** It would mostly give false alarms.
+- **A save that stops at a similar claim.** It would mostly give false alarms. Showing
+  similar claims after the save is something else, and is part of decision 1.
 - **Joining `retract`, `supersede`, `contradict` and `rephrase`.** Each tells a later
   reader something else.
 - **Deleting old commands from the code.** That would break scripts and teach an agent
@@ -270,3 +301,6 @@ Stage 5 comes last.
   before a save and `merge` are for. We looked at both in the real ledgers and wrote the
   answers under the decisions. This also found that `search` does not mark replaced
   claims, which is now in stage 1.
+- **2026-12-27, search again**: The user asked why search should be optional and not
+  mandatory or off. The assistant withdrew "optional" and proposed that the ledger
+  searches at every save, after replaying the 400 real saves.
