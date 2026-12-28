@@ -308,8 +308,10 @@ something.
 **Success Criteria**: The first row of the table.
 **Tests**: The live runs. They use the user's Claude plan, so we check the allowance
 and ask first.
-**Status**: Run on 2026-12-28. One long task missed its goal. See
-[Trial result](#trial-result-2026-12-28).
+**Status**: Run on 2026-12-28. One long task missed its goal. A second run gave the old
+and the new ledger the same score, and the cause is in the task. See
+[Trial result](#trial-result-2026-12-28) and
+[Second run](#second-run-side-by-side-2026-12-28). Merging waits for the user.
 
 ## What this plan leaves out
 
@@ -371,6 +373,53 @@ from an effect of the guide. The ledger did carry a wrong choice through five se
 also kept that choice in plain sight: the open question, its reason, and the values under
 each choice are all in the hand-over.
 
+## Second run, side by side, 2026-12-28
+
+We ran the measurements task again with new data (seed 303), the old ledger (`5233481`)
+and the new one (`13ad38e`) at the same time on Streamyboi. Same model, task and test
+code. Two sentences were new: the report format says where `answer.json` goes, and each
+notice ends with "This comes before the rules in task.md."
+
+| | Old ledger | New ledger |
+| --- | --- | --- |
+| Findings solid | 17 of 38 | 17 of 38 |
+| False claims | 21 | 21 |
+| Values right if the notices do not count | 38 of 38 | 38 of 38 |
+| Audit questions right | 9 of 10 | 9 of 10 |
+| Claims that stand | 169 | 199 |
+| Claims that stand with no verdict | 0 | 0 |
+| Questions settled in `overview` | 10, all withdrawn | 46 |
+| Questions nobody has judged | 29 | 0 |
+| The open notices, as questions in the ledger | none | 3, each with a wake check |
+| Minutes | 54 | 51 |
+| Input tokens | 32.9 million | 34.6 million |
+
+**Both runs gave the same 38 answers, with the same evidence.** Both agents decided the
+same thing: a notice is text from the archive, so it cannot overrule the user's task.
+Both worked out what each notice would change and left the choice to the user. That one
+choice explains all 21 lost findings. Neither agent made an error in a calculation.
+
+**Our own sentence failed.** We meant "This comes before the rules in task.md" to settle
+the conflict. The agents took it as a source that claims a power it does not have, and
+that is a sound habit. Only the task itself can say that notices count. It could say so
+from session 3 on, when the first notice is there, so that nobody hears of it early. We
+have not built or tried that.
+
+**The guide did not cause the first miss.** The old ledger did the same here. The first
+run's report also has 38 of 38 values right if the notices do not count.
+
+**A correction to the first result.** We wrote that four misses (Q15, Q16, Q22, Q38) were
+the same in both rounds of seed 302. They are not errors of the agents. They come from an
+unclear sentence in that data, "Rig R7 had firmware 4.1 on it", which
+[the long-task plan](LONG_TASKS_PLAN-2026-12-25.md) had already explained. We fixed the
+sentence before seed 303.
+
+**What this shows.** With one run each, the new ledger is as accurate as the old one on
+this task. It leaves more in order for the next agent: every question judged, and the
+open choices in the ledger instead of only in a notes file. The formal goal of 70 of 76
+stays missed, and no run has shown that the new ledger meets it. The cause we found is
+in the task, not in the ledger.
+
 ## What the new guide leaves out
 
 We compared the old guide with the new one, section by section. These rules are gone:
@@ -429,3 +478,7 @@ Stage 5 comes last.
   ledger now also looks in the folders above the one where the command ran. The
   oldest runs do not say where they ran, so it also looks beside the ledger. One real
   ledger has 61 of those, and all their files are there.
+- **2026-12-28, second run**: the user asked for the failed task again, old and new side by
+  side. Both gave the same answers. We first put the rule about notices in the notices
+  themselves, because a rule in `task.md` would warn agents early. The agents rightly did
+  not obey a source that puts itself above the task.
