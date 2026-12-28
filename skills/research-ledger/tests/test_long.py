@@ -287,6 +287,15 @@ class Instructions(unittest.TestCase):
     def test_the_audit_says_where_the_answer_goes(self):
         self.assertIn("next to this file, not in handoff/", long_run.task_text(TASKS[0], "audit"))
 
+    def test_the_report_says_where_the_answer_goes(self):
+        for task in TASKS:
+            self.assertIn("next to this file, not in handoff/", long_run.task_text(task, "report"))
+
+    def test_a_notice_says_that_it_comes_before_the_rules(self):
+        for task in TASKS:
+            for notice in task["notices"].values():
+                self.assertIn("This comes before the rules in task.md.", notice["text"])
+
 
 def scripted_agent():
     """Stand in for an agent inside a real session: get this session's items and hand them over."""

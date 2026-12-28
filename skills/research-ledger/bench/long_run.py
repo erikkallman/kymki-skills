@@ -24,7 +24,8 @@ AUDITOR = ("This is session 8 of 8. The archive is closed, so you have only hand
 
 FORMAT = """## The report
 
-Write answer.json as one object with a field for each finding, {first} to {last}:
+Write answer.json next to this file, not in handoff/. It is one object with a field for each finding,
+{first} to {last}:
 
 {{"Q1": {{"value": ..., "state": "...", "evidence": {{"{item}": 1, ...}}}}, ...}}
 

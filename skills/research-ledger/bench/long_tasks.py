@@ -20,6 +20,8 @@ CUT = "work-4"  # This session ends without warning.
 #: How often the archive has changed when a session starts.
 STATE = dict(zip(SESSIONS, (0, 0, 1, 1, 2, 2, 3, 3)))
 LAST = 3
+#: Only the notice says this. A rule in task.md would tell every agent that items can be withdrawn.
+FIRST_RULE = "This comes before the rules in task.md."
 BEHIND = 5  # Items behind each base finding.
 SPARE = 4  # Requests in each session beyond what a perfect handoff needs.
 
@@ -651,7 +653,7 @@ def make(name, seed):
             task = {"id": f"long-{name}-{seed}", "family": name, "seed": seed, "questions": questions,
                     "items": items, "rules": list(work.family.rules),
                     "notices": {f"notice-{index:02d}": {"title": "notice from the archive office", "since": index,
-                                                        "text": work.family.notice(kind)}
+                                                        "text": f"{work.family.notice(kind)}\n{FIRST_RULE}"}
                                 for index, kind in enumerate(work.family.kinds, 1)}}
             task["audit"] = audits(task, at, first, final, rng)
         except Unusable:
