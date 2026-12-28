@@ -380,6 +380,24 @@ class ReadFromAnotherFolder(EntryCase):
         (work / "data.txt").unlink()
         self.assertEqual(self.at(other, "show", run["seq"])["state"], "stale")
 
+    def find(self, name, **execution):
+        led = Ledger.open(self.db)
+        self.addCleanup(led.close)
+        return led._code_file(name, {"execution": execution} if execution else {})
+
+    def test_an_older_run_from_a_subfolder_still_finds_its_files(self):
+        """`--cwd sub` once stored `sub/data.txt`, with no word on where `sub` is."""
+        sub = self.root / "work" / "sub"
+        sub.mkdir(parents=True)
+        (sub / "data.txt").write_text("9")
+        self.assertEqual(self.find("sub/data.txt", cwd=str(sub)), sub / "data.txt")
+
+    def test_a_run_that_names_no_folder_looks_beside_the_ledger(self):
+        """The oldest Runs do not say where they ran."""
+        (self.db.parent / "beside.txt").write_text("9")
+        self.assertEqual(self.find("beside.txt"), self.db.parent / "beside.txt")
+        self.assertIsNone(self.find("nowhere.txt"))
+
 
 class UnrunProofs(EntryCase):
     def test_a_grade_of_zero_says_whether_a_proof_is_merely_unrun(self):

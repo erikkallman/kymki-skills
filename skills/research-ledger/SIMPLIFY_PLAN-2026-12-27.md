@@ -372,3 +372,9 @@ Stage 5 comes last.
   path of the interpreter, and full paths need less code.
 - **2026-12-27, the trial runs on Streamyboi**: the user chose the machine. The trial
   compares the skill at `5233481`, from before stage 1, with the skill of today.
+- **2026-12-28, the same fault had a second form**: a run with `--cwd handoff` stored
+  `handoff/data.txt`. The first fix missed those older runs. The small tasks showed it: all
+  six checks that the old skill failed came from this fault, not from the agent's work. The
+  ledger now also looks in the folders above the one where the command ran. The
+  oldest runs do not say where they ran, so it also looks beside the ledger. One real
+  ledger has 61 of those, and all their files are there.

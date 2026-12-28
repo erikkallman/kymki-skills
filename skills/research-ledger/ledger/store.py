@@ -1556,15 +1556,18 @@ class Ledger(Projections):
         return [path if os.path.isabs(path) else os.path.relpath(start / path, folder)
                 for path in given]
 
-    @staticmethod
-    def _code_file(path: str, captured: dict):
+    def _code_file(self, path: str, captured: dict):
         """Where a file that a Run pinned is now, or None.
 
-        Runs made with `--cwd .` once held a path without its folder. Look for
-        those where the command ran, and then where the reader stands.
+        A run with `--cwd sub` once held `sub/data.txt` and not where `sub` is.
+        Look for those from the folder where the command ran, then from each
+        folder above it. The oldest Runs do not say where they ran: for those,
+        look in the ledger's folder, and then from where the reader stands. The
+        hash still has to match, so a wrong file never makes a Run fresh.
         """
-        ran_in = (captured.get("execution") or {}).get("cwd") or "."
-        for folder in (Path(ran_in), Path.cwd()):
+        ran_in = (captured.get("execution") or {}).get("cwd")
+        above = (Path(ran_in), *Path(ran_in).parents) if ran_in else ()
+        for folder in (*above, self._path.parent, Path.cwd()):
             if (folder / path).is_file():
                 return folder / path
         return None
