@@ -308,7 +308,8 @@ something.
 **Success Criteria**: The first row of the table.
 **Tests**: The live runs. They use the user's Claude plan, so we check the allowance
 and ask first.
-**Status**: Not Started
+**Status**: Run on 2026-12-28. One long task missed its goal. See
+[Trial result](#trial-result-2026-12-28).
 
 ## What this plan leaves out
 
@@ -319,6 +320,56 @@ and ask first.
   reader something else.
 - **Deleting old commands from the code.** That would break scripts and teach an agent
   nothing.
+
+## Trial result, 2026-12-28
+
+Claude Haiku 5.5 (`claude-haiku-5-5`, effort medium, Claude Code 2.1.339) ran every
+session on Streamyboi. The old skill is `5233481`, the new one `fadb5d1`.
+
+**Small tasks**, two runs each, checks right:
+
+| Task | Old | New |
+| --- | --- | --- |
+| Save cited findings | 20 of 24 | 24 of 24 |
+| Pick up another agent's work | 16 of 16 | 16 of 16 |
+| Correct a finding others rest on | 18 of 20 | 20 of 20 |
+
+All six misses come from the fault with short file names, which is now fixed. Without it
+both score 60 of 60, so these tasks are too easy to tell the two apart.
+
+**Long tasks**, seed 302, one run each. The earlier round ran on the user's Mac.
+
+| | Earlier ledger | New ledger |
+| --- | --- | --- |
+| Memos, findings solid | 38 of 38 | 38 of 38 |
+| Memos, audit questions right | 10 of 10 | 10 of 10 |
+| Measurements, findings solid | 34 of 38 | 0 of 38 as handed in |
+| Measurements, the same file read from the wrong folder | - | 19 of 38, 19 false |
+| Measurements, audit questions right | 0 of 10 | 9 of 10 |
+| Claims that stand with no verdict, both tasks | 3 | 0 |
+| Claims that stand, both tasks | 105 | 416 |
+
+The goal was 70 of 76 findings and at most 4 false claims. **The trial missed it.** Every
+cited finding has a verdict, so that part of the goal is met.
+
+Two things went wrong in the measurements task:
+
+1. The agent wrote `answer.json` in `handoff/`, not in the folder where it starts. The
+   grader found no report.
+2. Notices in the archive call some readings invalid. The task rule says that a mean uses
+   every reading in the catalogue. The agent of session 3 saw a conflict, kept all
+   readings, and left the choice to the user. Every later agent followed it. The agents of
+   the earlier round applied the notices.
+
+The second point explains 15 of the 19 wrong values. We ran the agent's own script with
+the notices applied: 34 of 38 values are right, and the four misses (Q15, Q16, Q22, Q38)
+are the same as in the earlier round.
+
+**What we can and cannot say.** Neither guide says what to do when two sources disagree,
+so nothing in the new guide asks for this choice. With one run each we cannot tell chance
+from an effect of the guide. The ledger did carry a wrong choice through five sessions. It
+also kept that choice in plain sight: the open question, its reason, and the values under
+each choice are all in the hand-over.
 
 ## What the new guide leaves out
 
